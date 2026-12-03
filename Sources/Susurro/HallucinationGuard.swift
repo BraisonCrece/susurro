@@ -11,13 +11,11 @@ struct ScreenedTranscript: Equatable {
 enum HallucinationGuard {
     static func screen(_ transcription: GroqClient.Transcription) -> ScreenedTranscript {
         let segments = transcription.segments
-        guard !segments.isEmpty else {
-            return ScreenedTranscript(text: transcription.text.trimmed,
-                                      droppedSilentSegments: 0, droppedPhantomSegments: 0)
-        }
         let voiced = segments.filter { !$0.isSilent }
         let spoken = voiced.droppingPhantomEdges()
-        return ScreenedTranscript(text: spoken.map(\.text).joined().trimmed,
+        let keptEverySegment = spoken.count == segments.count
+        let text = keptEverySegment ? transcription.text : spoken.map(\.text).joined()
+        return ScreenedTranscript(text: text.trimmed,
                                   droppedSilentSegments: segments.count - voiced.count,
                                   droppedPhantomSegments: voiced.count - spoken.count)
     }
@@ -31,7 +29,8 @@ private extension GroqClient.Transcription.Segment {
     }
 
     var isPhantom: Bool {
-        PhantomPhrases.matches(text)
+        let words = text.foldedWords
+        return VideoSignOff.matches(words) || SubtitleCredit.matches(words)
     }
 }
 
@@ -43,43 +42,62 @@ private extension Array where Element == GroqClient.Transcription.Segment {
     }
 }
 
-private enum PhantomPhrases {
-    static func matches(_ text: String) -> Bool {
-        let words = normalized(text)
-        return known.contains(words) || words.contains(subtitleCredit)
+private enum VideoSignOff {
+    static func matches(_ words: [String]) -> Bool {
+        known.contains(words)
     }
-
-    private static let subtitleCredit = normalized("Amara.org")
 
     private static let known = Set([
         "Gracias por ver el vídeo",
-        "Gracias por ver",
         "Muchas gracias por ver el vídeo",
         "Suscríbete al canal",
         "No olvides suscribirte",
         "Grazas por ver o vídeo",
-        "Thanks for watching",
-        "Thank you for watching",
-        "Please subscribe",
-        "Like and subscribe",
-        "Obrigado por assistir",
         "Gràcies per veure el vídeo",
-        "Merci d'avoir regardé",
-        "Vielen Dank fürs Zuschauen",
-        "Untertitel im Auftrag des ZDF",
-        "Grazie per la visione"
-    ].map(normalized))
+        "Please subscribe",
+        "Like and subscribe"
+    ].map(\.foldedWords))
+}
 
-    private static func normalized(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
+private enum SubtitleCredit {
+    static func matches(_ words: [String]) -> Bool {
+        isAmaraCommunityCredit(words) || words.starts(withAnyOf: zdfCommissions)
+    }
+
+    private static func isAmaraCommunityCredit(_ words: [String]) -> Bool {
+        words.starts(withAnyOf: subtitleHeadings) && endsWithAmara(words)
+    }
+
+    private static func endsWithAmara(_ words: [String]) -> Bool {
+        let credit = words.last == "community" ? words.dropLast() : words[...]
+        return credit.suffix(2).elementsEqual(["amara", "org"])
+    }
+
+    private static let subtitleHeadings = [
+        "Subtítulos", "Subtitulado", "Subtítols", "Subtitles", "Captions", "Legendas", "Legendado",
+        "Sous-titres", "Untertitel", "Untertitelung", "Sottotitoli"
+    ].map(\.foldedWords)
+
+    private static let zdfCommissions = [
+        "Untertitel im Auftrag des ZDF",
+        "Untertitelung im Auftrag des ZDF"
+    ].map(\.foldedWords)
+}
+
+private extension Array where Element == String {
+    func starts(withAnyOf prefixes: [[String]]) -> Bool {
+        prefixes.contains { starts(with: $0) }
     }
 }
 
 private extension String {
     var trimmed: String {
         trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var foldedWords: [String] {
+        folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
     }
 }

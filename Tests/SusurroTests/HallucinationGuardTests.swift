@@ -28,21 +28,59 @@ final class HallucinationGuardTests: XCTestCase {
     }
 
     func testDropsALeadingSignOff() {
-        let screened = Whisper.screen(" Thanks for watching!", " Send the report today.")
+        let screened = Whisper.screen(" Like and subscribe!", " Send the report today.")
         XCTAssertEqual(screened.text, "Send the report today.")
         XCTAssertEqual(screened.droppedPhantomSegments, 1)
     }
 
-    func testDropsAnyAmaraSubtitleCreditAtAnEdge() {
-        let screened = Whisper.screen(" Revisa el contrato.", " Subtítulos por la comunidad de Amara.org")
-        XCTAssertEqual(screened.text, "Revisa el contrato.")
+    func testRecognizesVideoSignOffsRegardlessOfCaseAndAccents() {
+        for signOff in [" GRACIAS POR VER EL VIDEO", " Muchas gracias por ver el vídeo.", " Grazas por ver o vídeo.",
+                        " Gràcies per veure el vídeo.", " Suscríbete al canal.", " ¡No olvides suscribirte!",
+                        " Please subscribe.", " Like and subscribe!"] {
+            XCTAssertEqual(Whisper.screen(" Hola.", signOff).text, "Hola.", signOff)
+        }
     }
 
-    func testRecognizesSignOffsInEveryLanguageRegardlessOfCaseAndAccents() {
-        for signOff in [" GRACIAS POR VER EL VIDEO", " Grazas por ver o vídeo.", " Obrigado por assistir!",
-                        " Gràcies per veure el vídeo.", " Merci d’avoir regardé !",
-                        " Vielen Dank fürs Zuschauen!", " Grazie per la visione."] {
-            XCTAssertEqual(Whisper.screen(" Hola.", signOff).text, "Hola.", signOff)
+    func testKeepsClosingLinesPeopleReallyDictate() {
+        for closing in [" Gracias por ver.", " Thanks for watching!", " Thank you for watching.",
+                        " Merci d’avoir regardé !", " Obrigado por assistir.", " Vielen Dank fürs Zuschauen!",
+                        " Grazie per la visione."] {
+            let screened = Whisper.screen(" Te paso la grabación de la demo.", closing)
+            XCTAssertEqual(screened.text, "Te paso la grabación de la demo.\(closing)", closing)
+            XCTAssertFalse(screened.droppedAnything, closing)
+        }
+    }
+
+    func testDropsAmaraSubtitleCreditsInEveryLanguageAtEitherEdge() {
+        for credit in [" Subtítulos realizados por la comunidad de Amara.org",
+                       " Subtitulado por la comunidad de Amara.org",
+                       " Subtitles by the Amara.org community",
+                       " Legendas pela comunidade Amara.org",
+                       " Sous-titres réalisés par la communauté d’Amara.org",
+                       " Untertitel der Amara.org-Community",
+                       " Sottotitoli creati dalla comunità Amara.org",
+                       " Subtítols realitzats per la comunitat d’Amara.org"] {
+            XCTAssertEqual(Whisper.screen(" Revisa el contrato.", credit).text, "Revisa el contrato.", credit)
+            XCTAssertEqual(Whisper.screen(credit, " Revisa el contrato.").text, "Revisa el contrato.", credit)
+        }
+    }
+
+    func testDropsZDFSubtitleCreditsWhateverFollowsThem() {
+        for credit in [" Untertitel im Auftrag des ZDF, 2017", " Untertitel im Auftrag des ZDF für funk, 2017",
+                       " Untertitelung im Auftrag des ZDF, 2021"] {
+            let screened = Whisper.screen(" Schick mir den Bericht.", credit)
+            XCTAssertEqual(screened.text, "Schick mir den Bericht.", credit)
+            XCTAssertEqual(screened.droppedPhantomSegments, 1, credit)
+        }
+    }
+
+    func testKeepsRealSentencesThatOnlyResembleASubtitleCredit() {
+        for sentence in ["Tamara organiza la cena del viernes.", "La Cámara organiza un congreso.",
+                         "A câmara organizou a reunião.", "Amara organizó la reunión.",
+                         "Subí los subtítulos a Amara.org ayer, revísalos.",
+                         "Subtítulos listos, súbelos a Amara.org mañana."] {
+            XCTAssertEqual(Whisper.screen(" \(sentence)").text, sentence, sentence)
+            XCTAssertEqual(Whisper.screen(" Apunta esto.", " \(sentence)").text, "Apunta esto. \(sentence)", sentence)
         }
     }
 
@@ -68,6 +106,16 @@ final class HallucinationGuardTests: XCTestCase {
             Whisper.segment(" Dos.", noSpeech: 0.99, logProbability: nil),
             Whisper.segment(" Tres.", noSpeech: nil, logProbability: nil))
         XCTAssertEqual(screened.text, "Uno. Dos. Tres.")
+        XCTAssertFalse(screened.droppedAnything)
+    }
+
+    func testWhenNothingIsDroppedWhispersOwnTextIsKept() {
+        let transcription = GroqClient.Transcription(
+            text: " Hola, ¿qué tal?  Bien.\n", language: "Spanish",
+            segments: [Whisper.segment(" Hola, qué tal?", noSpeech: 0.01, logProbability: -0.2),
+                       Whisper.segment(" Bien.", noSpeech: 0.01, logProbability: -0.2)])
+        let screened = HallucinationGuard.screen(transcription)
+        XCTAssertEqual(screened.text, "Hola, ¿qué tal?  Bien.")
         XCTAssertFalse(screened.droppedAnything)
     }
 

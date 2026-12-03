@@ -80,8 +80,9 @@ the audio never leaves your machine.
 - **Silence never types.** Too-short, too-quiet or speech-free recordings are discarded
   before reaching the API, and the silence around your words is trimmed off the rest.
   When Whisper still invents a line, the segments it marks as silent are dropped, and so
-  are known sign-offs ("Thanks for watching", "Subtítulos realizados por la comunidad de
-  Amara.org") that stand alone at the start or end of a dictation.
+  are YouTube sign-offs and subtitle credits ("Gracias por ver el vídeo", "Subtítulos
+  realizados por la comunidad de Amara.org") that stand alone at the start or end of a
+  dictation. Closing lines people really say, like "Thanks for watching", are kept.
 
 ## Configuration
 
