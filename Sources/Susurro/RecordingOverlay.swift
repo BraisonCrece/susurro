@@ -1,6 +1,41 @@
 import AppKit
+import os
 
 enum OverlayMode { case recording, processing }
+
+private struct PanelVisibility: CustomStringConvertible {
+    let alpha: CGFloat
+    let isOrderedIn: Bool
+    let isOnActiveSpace: Bool
+    let isUnoccluded: Bool
+    let frame: NSRect
+    let screenFrames: [NSRect]
+    let activationPolicy: NSApplication.ActivationPolicy
+
+    init(of panel: NSPanel) {
+        alpha = panel.alphaValue
+        isOrderedIn = panel.isVisible
+        isOnActiveSpace = panel.isOnActiveSpace
+        isUnoccluded = panel.occlusionState.contains(.visible)
+        frame = panel.frame
+        screenFrames = NSScreen.screens.map(\.frame)
+        activationPolicy = NSApp.activationPolicy()
+    }
+
+    var isEffective: Bool {
+        alpha > 0.99 && isOrderedIn && isOnActiveSpace && isUnoccluded && isOnAScreen
+    }
+
+    private var isOnAScreen: Bool {
+        screenFrames.contains { $0.intersects(frame) }
+    }
+
+    var description: String {
+        "alpha=\(alpha) orderedIn=\(isOrderedIn) activeSpace=\(isOnActiveSpace) "
+            + "unoccluded=\(isUnoccluded) frame=\(frame) screens=\(screenFrames) "
+            + "policy=\(activationPolicy.rawValue)"
+    }
+}
 
 /// A floating, non-activating pill near the bottom of the screen that shows recording /
 /// processing state with a live audio-reactive equalizer. It never becomes key and ignores
@@ -20,6 +55,8 @@ final class RecordingOverlay {
     private var pulse: CGFloat = 0
     private var mode: OverlayMode = .recording
     private var generation = 0
+    private var environmentObservers: [NSObjectProtocol] = []
+    private static let log = Logger(subsystem: "com.local.susurro", category: "overlay")
 
     init() {
         let size = NSSize(width: 132, height: 40)
@@ -61,6 +98,7 @@ final class RecordingOverlay {
         effect.addSubview(dot)
         effect.addSubview(waveform)
         panel.contentView = effect
+        logDisplayEnvironmentChanges()
     }
 
     func showRecording() {
@@ -115,6 +153,33 @@ final class RecordingOverlay {
             panel.animator().alphaValue = 1
         }
         startTimer()
+        auditVisibility()
+    }
+
+    private func auditVisibility() {
+        let token = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, self.generation == token else { return }
+            let visibility = PanelVisibility(of: self.panel)
+            guard !visibility.isEffective else { return }
+            Self.log.error("pill presented but not visible: \(visibility.description, privacy: .public)")
+        }
+    }
+
+    private func logDisplayEnvironmentChanges() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let names = [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.activeSpaceDidChangeNotification]
+        environmentObservers = names.map { name in
+            workspace.addObserver(forName: name, object: nil, queue: .main) { note in
+                Self.log.notice("display environment: \(note.name.rawValue, privacy: .public)")
+            }
+        }
+        environmentObservers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { _ in
+            Self.log.notice("display environment: screens \(NSScreen.screens.map(\.frame), privacy: .public)")
+        })
     }
 
     private func positionPanel() {
