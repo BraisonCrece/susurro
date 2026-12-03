@@ -1,4 +1,5 @@
 import AppKit
+import KeyboardShortcuts
 import SwiftUI
 
 struct SettingsView: View {
@@ -15,6 +16,7 @@ struct SettingsView: View {
     @State private var cleanupModel: String
     @State private var useCursorContext: Bool
     @State private var dictionary: [String]
+    @State private var pasteShortcut: KeyboardShortcuts.Shortcut?
     @State private var newTerm = ""
     @State private var selectedTerm: String?
 
@@ -32,6 +34,7 @@ struct SettingsView: View {
         _cleanupModel = State(initialValue: initial.cleanupModel)
         _useCursorContext = State(initialValue: initial.useCursorContext)
         _dictionary = State(initialValue: initial.dictionary)
+        _pasteShortcut = State(initialValue: KeyboardShortcuts.getShortcut(for: .pasteLastDictation))
     }
 
     var body: some View {
@@ -121,6 +124,13 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
+            Section {
+                KeyboardShortcuts.Recorder("Pegar último dictado", shortcut: $pasteShortcut)
+            } footer: {
+                Text("Pega lo último que dictaste donde esté el cursor y lo deja en el portapapeles, por si se perdió porque ningún campo tenía el foco.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
     }
@@ -196,6 +206,7 @@ struct SettingsView: View {
     }
 
     private func save() {
+        KeyboardShortcuts.setShortcut(pasteShortcut, for: .pasteLastDictation)
         var config = initial
         config.groqApiKey = trimmedKey
         config.languages = languages

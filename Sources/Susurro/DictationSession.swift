@@ -34,6 +34,7 @@ struct DictationSession {
         case finished
         case failed(String)
         case expired(Deadline, ticket: Int)
+        case recall(String?)
     }
 
     enum Effect: Equatable {
@@ -41,6 +42,7 @@ struct DictationSession {
         case endGesture
         case stopRecording
         case discardRecording
+        case paste(String)
         case present(State)
         case wake(Event, after: TimeInterval)
     }
@@ -70,6 +72,10 @@ struct DictationSession {
             enter(.idle)
         case (.failed(let reason), .processing):
             fail(because: reason)
+        case (.recall(let text?), .idle), (.recall(let text?), .failed):
+            [.paste(text)]
+        case (.recall(nil), .idle), (.recall(nil), .failed):
+            fail(because: "Aún no hay dictado")
         case (.expired(let deadline, let ticket), _) where ticket == self.ticket:
             expire(deadline)
         default:

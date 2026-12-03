@@ -169,6 +169,49 @@ final class DictationSessionTests: XCTestCase {
         }
         XCTAssertEqual(dictation.session.state, .processing)
     }
+
+    func testRecallingTheLastDictationPastesItAgain() {
+        var dictation = StagedDictation()
+        dictation.send(.recall("Nos vemos el jueves."))
+        XCTAssertEqual(dictation.pasted, ["Nos vemos el jueves."])
+        XCTAssertEqual(dictation.presented, [])
+    }
+
+    func testRecallingBeforeAnyDictationPastesNothingAndSaysWhyForTheErrorTime() {
+        var dictation = StagedDictation()
+        dictation.send(.recall(nil))
+        XCTAssertEqual(dictation.pasted, [])
+        XCTAssertEqual(dictation.session.state, .failed("Aún no hay dictado"))
+        dictation.wait(2.45)
+        XCTAssertEqual(dictation.presented, [.failed("Aún no hay dictado"), .idle])
+    }
+
+    func testRecallingDuringAnErrorPastesWithoutCuttingTheErrorShort() {
+        var dictation = StagedDictation.failing(reason)
+        dictation.send(.recall("Nos vemos el jueves."))
+        XCTAssertEqual(dictation.pasted, ["Nos vemos el jueves."])
+        XCTAssertEqual(dictation.session.state, .failed(reason))
+        dictation.wait(2.45)
+        XCTAssertEqual(dictation.session.state, .idle)
+    }
+
+    func testADictationUnderwayIgnoresRecallsSoNothingLandsInTheMiddleOfIt() {
+        var dictation = StagedDictation()
+        dictation.press()
+        assertIgnoresRecalls(&dictation.session)
+        dictation.release()
+        assertIgnoresRecalls(&dictation.session)
+        dictation.tap()
+        assertIgnoresRecalls(&dictation.session)
+        XCTAssertEqual(dictation.presented, [.holding, .handsFree, .processing])
+    }
+
+    private func assertIgnoresRecalls(_ session: inout DictationSession, line: UInt = #line) {
+        let state = session.state
+        XCTAssertEqual(session.handle(.recall("Hola")), [], "recall while \(state)", line: line)
+        XCTAssertEqual(session.handle(.recall(nil)), [], "empty recall while \(state)", line: line)
+        XCTAssertEqual(session.state, state, line: line)
+    }
 }
 
 private struct StagedDictation {
@@ -185,6 +228,7 @@ private struct StagedDictation {
     var capturesSpeech = true
     private(set) var presented: [DictationSession.State] = []
     private(set) var discarded = 0
+    private(set) var pasted: [String] = []
     private var gesture = DictationGesture()
     private var now: TimeInterval = 0
     private var wakes: [Wake] = []
@@ -252,6 +296,7 @@ private struct StagedDictation {
         case .endGesture: gesture.end()
         case .stopRecording: send(capturesSpeech ? .speechCaptured : .nothingCaptured)
         case .discardRecording: discarded += 1
+        case .paste(let text): pasted.append(text)
         case .present(let state): presented.append(state)
         case .wake(let event, let delay): schedule(event, after: delay)
         }

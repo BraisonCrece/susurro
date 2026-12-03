@@ -15,17 +15,19 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-# Universal (arm64 + x86_64) needs xcbuild, which ships with full Xcode but not with the
-# Command Line Tools; with CLT only, fall back to a native single-arch build.
-if [ -d "$(xcode-select -p 2>/dev/null)/../SharedFrameworks/XCBuild.framework" ]; then
-    echo "==> Building release binary (universal)"
-    swift build -c release --arch arm64 --arch x86_64
-    BIN=".build/apple/Products/Release/$APP"
-else
-    echo "==> Building release binary ($(uname -m) only; universal builds need full Xcode)"
-    swift build -c release
-    BIN=".build/release/$APP"
+# Package resource bundles (KeyboardShortcuts' recorder strings) must live in
+# Contents/Resources, and only Xcode's build system (xcbuild, which also makes the universal
+# binary) generates a Bundle.module that looks there. The Command Line Tools' native build
+# looks at the .app root, which cannot be signed, so its app would crash on any other Mac.
+if [ ! -d "$(xcode-select -p 2>/dev/null)/../SharedFrameworks/XCBuild.framework" ]; then
+    echo "Packaging needs full Xcode: install it and run 'sudo xcode-select -s /Applications/Xcode.app'"
+    exit 1
 fi
+
+echo "==> Building release binary (universal)"
+swift build -c release --arch arm64 --arch x86_64
+PRODUCTS=".build/apple/Products/Release"
+BIN="$PRODUCTS/$APP"
 [ -f "$BIN" ] || { echo "Binary not found at $BIN"; exit 1; }
 
 # The Sparkle SPM artifact ships the framework inside an xcframework; pick the macOS slice.
@@ -38,6 +40,12 @@ mkdir -p "$DEST/Contents/MacOS" "$DEST/Contents/Resources" "$DEST/Contents/Frame
 cp "$BIN" "$DEST/Contents/MacOS/$APP"
 cp Resources/Info.plist "$DEST/Contents/Info.plist"
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$DEST/Contents/Resources/AppIcon.icns"
+
+echo "==> Embedding package resource bundles"
+shopt -s nullglob
+for bundle in "$PRODUCTS"/*.bundle; do
+    ditto "$bundle" "$DEST/Contents/Resources/$(basename "$bundle")"
+done
 
 if [ -n "$VERSION" ]; then
     echo "==> Stamping version $VERSION"

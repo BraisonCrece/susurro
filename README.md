@@ -55,6 +55,14 @@ hands-free until you tap it again. Symbol shortcuts stay safe — a tap that was
 Regretted it mid-sentence? Tap **left ⌥** while recording and the dictation is discarded —
 the audio never leaves your machine.
 
+Lost a dictation because no text field had focus? Click into one and press **⌃⇧V**:
+Susurro pastes your last dictation there and leaves it on your clipboard, so you can paste
+it again anywhere. Before your first dictation the pill tells you there is nothing to
+paste yet, and while a dictation is recording or processing the shortcut is ignored, so
+nothing lands in the middle of it. Change or turn off the shortcut in **Configuración…**
+(it is kept in the app's preferences, not in `config.json`); the menu offers the same
+action as **Pegar último dictado**, next to **Copiar último dictado**.
+
 ## Smart dictation
 
 - **Continues your text.** Susurro reads the ~200 characters before the caret (through
@@ -117,7 +125,9 @@ Accessibility list (TCC sometimes caches the grant of a previous version).
 
 ## Development
 
-Requirements: macOS 26+, a Swift toolchain with the macOS 26 SDK (Xcode 26 or its Command Line Tools).
+Requirements: macOS 26+ and Xcode 26. `./build-app.sh` refuses to package with only the
+Command Line Tools: Xcode's build system is the one that finds the package resources (the
+shortcut recorder's strings) inside `Susurro.app/Contents/Resources`.
 
 ```sh
 ./build-app.sh                    # builds, bundles and signs Susurro.app

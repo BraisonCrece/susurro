@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import ApplicationServices
+import KeyboardShortcuts
 import Sparkle
 
 @MainActor
@@ -76,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotkey.onLatch = { [weak self] in self?.send(.latch) }
         hotkey.onCancel = { [weak self] in self?.send(.cancel) }
         hotkey.start()
+        listenForRecalls()
         prewarmRecorder()
 
         if onboardingNeeded { showOnboarding() }
@@ -108,6 +110,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lastErrorItem.isHidden = true
         menu.addItem(lastErrorItem)
         menu.addItem(.separator())
+        menu.addItem(action: "Pegar último dictado", #selector(recallLastDictation),
+                     target: self, key: "")
+            .setShortcut(for: .pasteLastDictation)
         menu.addItem(action: "Copiar último dictado", #selector(copyLastDictation),
                      target: self, key: "")
         menu.addItem(action: "Configuración…", #selector(openSettings), target: self, key: ",")
@@ -185,6 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .endGesture: hotkey.endGesture()
         case .stopRecording: process(recorder.stop())
         case .discardRecording: discardRecording()
+        case .paste(let text): paste(text)
         case .present(let state): present(state)
         case .wake(let event, let delay): send(event, after: delay)
         }
@@ -203,6 +209,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func discardRecording() {
         recorder.stop()?.removeFile()
         pill.cancel()
+    }
+
+    private func paste(_ text: String) {
+        switch TextInjector.inject(text, clipboard: .handedOver) {
+        case .pasted: break
+        case .clipboardFallback: showOnboarding()
+        }
     }
 
     private func process(_ recording: Recording?) {
@@ -292,6 +305,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func listenForRecalls() {
+        Task { [weak self] in
+            for await _ in KeyboardShortcuts.events(.keyUp, for: .pasteLastDictation) {
+                self?.recallLastDictation()
+            }
+        }
+    }
+
+    @objc private func recallLastDictation() {
+        send(.recall(lastDictation))
+    }
+
     /// A deliberate copy the user asked for: a plain write, free to live in clipboard
     /// managers, never auto-restored away.
     @objc private func copyLastDictation() {
@@ -317,10 +342,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 extension AppDelegate: NSMenuItemValidation {
-    /// "Copiar último dictado" stays grayed out until a dictation has delivered text.
+    /// Pasting or copying the last dictation stays grayed out until one has delivered text.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(copyLastDictation) { return lastDictation != nil }
-        return true
+        switch menuItem.action {
+        case #selector(recallLastDictation), #selector(copyLastDictation): lastDictation != nil
+        default: true
+        }
     }
 }
 
@@ -331,9 +358,11 @@ private extension NSMenu {
         addItem(item)
     }
 
-    func addItem(action title: String, _ selector: Selector, target: AnyObject?, key: String) {
+    @discardableResult
+    func addItem(action title: String, _ selector: Selector, target: AnyObject?, key: String) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: selector, keyEquivalent: key)
         item.target = target
         addItem(item)
+        return item
     }
 }
