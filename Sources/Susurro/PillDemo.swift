@@ -2,9 +2,9 @@
 import AppKit
 import SwiftUI
 
+@MainActor
 final class PillDemo: NSObject, NSApplicationDelegate {
     enum Variant: String, CaseIterable {
-        case current
         case glass
         case glassReduced = "glass-reduced"
     }
@@ -92,12 +92,12 @@ final class PillDemo: NSObject, NSApplicationDelegate {
     }
 
     private func centerPill(on page: CGRect) {
-        let size = pill.window.frame.size
-        pill.window.setFrameOrigin(NSPoint(x: page.midX - size.width / 2, y: page.midY - size.height / 2))
+        let size = pill.panel.frame.size
+        pill.panel.setFrameOrigin(NSPoint(x: page.midX - size.width / 2, y: page.midY - size.height / 2))
     }
 
     private func announce(_ step: Step) {
-        let rect = CaptureRect(frame: pill.window.frame, primaryScreenHeight: primaryScreen.frame.height)
+        let rect = CaptureRect(frame: pill.panel.frame, primaryScreenHeight: primaryScreen.frame.height)
         let line = "PILL-DEMO state=\(step.stage.rawValue) backdrop=\(step.backdrop.rawValue) rect=\(rect)\n"
         FileHandle.standardOutput.write(Data(line.utf8))
     }
@@ -136,8 +136,8 @@ final class PillDemo: NSObject, NSApplicationDelegate {
         return window
     }
 
-    private func after(_ delay: TimeInterval, _ work: @escaping () -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    private func after(_ delay: TimeInterval, _ work: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(work) }
     }
 }
 
@@ -187,26 +187,17 @@ enum SyntheticSpeech {
     }
 }
 
-protocol DemoPill: AnyObject {
-    var window: NSWindow { get }
-    func enter(_ stage: PillDemo.Stage)
-    func hide()
-    func update(level rms: Float)
-}
-
 extension PillDemo.Variant {
-    func makePill(rhythm: PillRhythm) -> any DemoPill {
+    @MainActor
+    func makePill(rhythm: PillRhythm) -> GlassPill {
         switch self {
-        case .current: CurrentPill()
         case .glass: GlassPill(rhythm: rhythm, motion: .full)
         case .glassReduced: GlassPill(rhythm: rhythm, motion: .reduced)
         }
     }
 }
 
-extension GlassPill: DemoPill {
-    var window: NSWindow { panel }
-
+extension GlassPill {
     func enter(_ stage: PillDemo.Stage) {
         switch stage {
         case .hold: showHolding()
@@ -215,34 +206,6 @@ extension GlassPill: DemoPill {
         case .error: showError("Sin conexión con Groq")
         case .cancel: cancel()
         }
-    }
-}
-
-private final class CurrentPill: DemoPill {
-    private let overlay = RecordingOverlay()
-    let window: NSWindow
-
-    init() {
-        guard let panel = NSApp.windows.first(where: { $0 is NSPanel }) else {
-            fatalError("RecordingOverlay created no panel")
-        }
-        window = panel
-    }
-
-    func enter(_ stage: PillDemo.Stage) {
-        switch stage {
-        case .hold, .handsFree: overlay.showRecording()
-        case .processing: overlay.showProcessing()
-        case .error, .cancel: overlay.hide()
-        }
-    }
-
-    func hide() {
-        overlay.hide()
-    }
-
-    func update(level rms: Float) {
-        overlay.update(level: rms)
     }
 }
 

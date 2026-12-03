@@ -7,6 +7,7 @@ struct GlassPillView: View {
     let rhythm: PillRhythm
     @Namespace private var glassIDs
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         ZStack {
@@ -14,6 +15,9 @@ struct GlassPillView: View {
             inkLayer
         }
         .panelSized()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(display.scene?.state.accessibilityLabel ?? "")
+        .accessibilityHidden(display.scene == nil)
     }
 
     private var glassLayer: some View {
@@ -47,7 +51,7 @@ struct GlassPillView: View {
     }
 
     private var pose: PillPose? {
-        display.scene.map(PillLayout(scale: display.scale, measuring: PillReason.width(of:)).pose(of:))
+        display.scene.map(PillLayout(scale: displayScale, measuring: PillReason.width(of:)).pose(of:))
     }
 
     private var identity: String {
@@ -231,7 +235,7 @@ private extension View {
 
     func placed(at slot: CGRect, sized natural: CGSize) -> some View {
         frame(width: natural.width, height: natural.height)
-            .scaleEffect(slot.width / natural.width)
+            .scaleEffect(slot.height / natural.height)
             .position(x: slot.midX, y: slot.midY)
     }
 

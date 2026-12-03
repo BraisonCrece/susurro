@@ -134,26 +134,14 @@ final class PillPoseTests: XCTestCase {
     }
 
     private var morphs: [(PillScene, PillScene)] {
-        [
-            (scene(.holding, .budding), scene(.holding, .forming)),
-            (scene(.holding, .forming), scene(.holding)),
-            (scene(.holding), scene(.handsFree)),
-            (scene(.handsFree), scene(.holding)),
-            (scene(.holding), scene(.processing)),
-            (scene(.handsFree), scene(.processing)),
-            (scene(.processing), scene(.holding)),
-            (scene(.processing), scene(.handsFree)),
-            (scene(.processing), scene(failure)),
-            (scene(failure), scene(.holding)),
-            (scene(.holding), scene(.holding, .leaving)),
-            (scene(.processing), scene(.processing, .leaving)),
-            (scene(.holding), PillScene(state: .holding, isFlattened: true)),
-            (PillScene(state: .holding, isFlattened: true), PillScene(state: .holding, stage: .leaving, isFlattened: true)),
-            (scene(.processing, .forming), scene(.processing)),
-            (scene(.processing), scene(failure, .forming)),
-            (scene(failure, .forming), scene(failure)),
-            (scene(failure), scene(failure, .leaving)),
-        ]
+        let choreography = PillChoreography(reducesMotion: false)
+        let states: [PillState] = [.holding, .handsFree, .processing, failure]
+        let shows = ([nil] + everyScene).flatMap { from in states.map { (from, choreography.show($0, over: from)) } }
+        let exits: [(PillScene?, [PillBeat])] = everyScene.flatMap { from in [(from, choreography.hide(from)), (from, choreography.cancel(from))] }
+        return (shows + exits).flatMap { from, beats in
+            let scenes = ([from] + beats.map(\.scene)).compactMap { $0 }
+            return Array(zip(scenes, scenes.dropFirst()))
+        }
     }
 
     private var steps: [CGFloat] {
@@ -207,7 +195,7 @@ private extension PillPose {
             mark.opacity = start.opacity + (finish.opacity - start.opacity) * progress
             return mark
         }
-        moment.failure = nil
+        moment.failure = failure.blended(towards: end.failure, by: progress)
         return moment
     }
 
@@ -221,6 +209,32 @@ private extension PillPose {
 private extension PillInk {
     func blended(towards end: PillInk, by progress: CGFloat) -> PillInk {
         PillInk(frame: frame.blended(towards: end.frame, by: progress), opacity: opacity + (end.opacity - opacity) * progress)
+    }
+
+    func faded(by share: CGFloat) -> PillInk {
+        PillInk(frame: frame, opacity: opacity * share)
+    }
+}
+
+private extension Optional where Wrapped == PillFailure {
+    func blended(towards end: PillFailure?, by progress: CGFloat) -> PillFailure? {
+        switch (self, end) {
+        case let (start?, end?): start.blended(towards: end, by: progress)
+        case let (start?, nil): start.faded(by: 1 - progress)
+        case let (nil, end?): end.faded(by: progress)
+        case (nil, nil): nil
+        }
+    }
+}
+
+private extension PillFailure {
+    func blended(towards end: PillFailure, by progress: CGFloat) -> PillFailure {
+        PillFailure(reason: end.reason, warning: warning.blended(towards: end.warning, by: progress),
+                    text: text.blended(towards: end.text, by: progress), textSize: end.textSize)
+    }
+
+    func faded(by share: CGFloat) -> PillFailure {
+        PillFailure(reason: reason, warning: warning.faded(by: share), text: text.faded(by: share), textSize: textSize)
     }
 }
 

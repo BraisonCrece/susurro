@@ -3,13 +3,14 @@ import AVFoundation
 import ApplicationServices
 import Sparkle
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private enum State { case idle, recording, processing }
 
     private var statusItem: NSStatusItem!
     private let recorder = AudioRecorder()
     private let hotkey = HotkeyManager()
-    private let overlay = RecordingOverlay()
+    private let pill = GlassPill()
     private let settings = SettingsWindowController()
     private let onboarding = OnboardingWindowController()
     private var config = Config.load()
@@ -34,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastDictation: String?
 
     /// Single source of truth for the dictation pipeline. Driving the menu-bar icon and the
-    /// overlay from here keeps them in sync, and makes stray hotkey events (like a tap while
+    /// pill from here keeps them in sync, and makes stray hotkey events (like a tap while
     /// a previous dictation is still processing) harmless no-ops.
     private var state: State = .idle {
         didSet {
@@ -42,12 +43,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem.button?.image = state == .recording ? recordingIcon : idleIcon
             switch state {
             case .idle:
-                overlay.hide()
+                pill.hide()
                 // Whatever ended (dictation, cancel), leave the engine prepared so the
                 // next press starts capturing with less cold-start loss.
                 prewarmRecorder()
-            case .recording: overlay.showRecording()
-            case .processing: overlay.showProcessing()
+            case .recording: pill.showHolding()
+            case .processing: pill.showProcessing()
             }
         }
     }
@@ -64,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Config.writeTemplateIfMissing()
         setupStatusItem()
 
-        recorder.onLevel = { [weak self] level in self?.overlay.update(level: level) }
+        recorder.onLevel = { @Sendable [pill] level in pill.update(level: level) }
         hotkey.onPress = { [weak self] in self?.startRecording() }
         hotkey.onRelease = { [weak self] in self?.stopAndProcess() }
         hotkey.onCancel = { [weak self] in self?.cancelRecording() }
@@ -175,13 +176,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             state = .recording
             recordingCap = Timer.scheduledTimer(withTimeInterval: Self.maxRecordingDuration,
                                                 repeats: false) { [weak self] _ in
-                guard let self, self.state == .recording else { return }
-                self.hotkey.endGesture()
-                self.stopAndProcess()
+                MainActor.assumeIsolated { self?.endCappedRecording() }
             }
         } catch {
             NSLog("[Susurro] record start failed: \(error)")
         }
+    }
+
+    private func endCappedRecording() {
+        guard state == .recording else { return }
+        hotkey.endGesture()
+        stopAndProcess()
     }
 
     /// The user regretted the dictation mid-recording (or it was a shortcut all along):

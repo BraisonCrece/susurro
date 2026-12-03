@@ -97,3 +97,10 @@ final class PillRhythmTests: XCTestCase {
         XCTAssertEqual(PillRhythm.live.lift(ofDot: 2, at: start + 0.3, since: start), 0)
     }
 }
+
+final class PillStateTests: XCTestCase {
+    func testEveryStateSpeaksItsOwnLabelAndAnErrorSpeaksItsReason() {
+        let labels = [PillState.holding, .handsFree, .processing, .failed("Sin conexión con Groq")].map(\.accessibilityLabel)
+        XCTAssertEqual(labels, ["Grabando", "Grabando en manos libres", "Procesando", "Error: Sin conexión con Groq"])
+    }
+}

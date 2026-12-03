@@ -50,10 +50,10 @@ extension PillFrames {
 
         private func placePillOverItsBackdrop(on screen: NSScreen) -> CGRect {
             let visible = screen.visibleFrame
-            let size = pill.window.frame.size
-            pill.window.setFrameOrigin(NSPoint(x: (visible.midX - size.width / 2).rounded(), y: visible.minY + Self.lift))
-            backdropWindow = PillDemo.openBackdrop(backdrop, in: pill.window.frame.insetBy(dx: -Self.margin, dy: -Self.margin))
-            return pill.window.frame
+            let size = pill.panel.frame.size
+            pill.panel.setFrameOrigin(NSPoint(x: (visible.midX - size.width / 2).rounded(), y: visible.minY + Self.lift))
+            backdropWindow = PillDemo.openBackdrop(backdrop, in: pill.panel.frame.insetBy(dx: -Self.margin, dy: -Self.margin))
+            return pill.panel.frame
         }
 
         private func playScript(on clock: Clock) async throws {
@@ -66,14 +66,14 @@ extension PillFrames {
         }
 
         private func perform(_ cue: Cue, on clock: Clock) {
-            let origin = pill.window.frame.origin
+            let origin = pill.panel.frame.origin
             marks.append(Mark(name: cue.mark, ms: clock.elapsed))
             switch cue.change {
             case .enter(let stage): pill.enter(stage)
             case .hide: pill.hide()
             }
             if cue.change.isListening { pill.update(level: Self.steadyVoice) }
-            pill.window.setFrameOrigin(origin)
+            pill.panel.setFrameOrigin(origin)
         }
 
         private func quit(_ reason: String, status: Int32) {

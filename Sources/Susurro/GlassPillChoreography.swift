@@ -1,19 +1,14 @@
 import AppKit
 
 enum PillCurve: Equatable {
-    case spring(TimeInterval, bounce: Double = 0)
+    case spring(TimeInterval)
     case easeOut(TimeInterval)
     case easeInOut(TimeInterval)
 
     var duration: TimeInterval {
         switch self {
-        case .spring(let duration, _), .easeOut(let duration), .easeInOut(let duration): duration
+        case .spring(let duration), .easeOut(let duration), .easeInOut(let duration): duration
         }
-    }
-
-    var bounce: Double {
-        guard case .spring(_, let bounce) = self else { return 0 }
-        return bounce
     }
 }
 
@@ -50,8 +45,8 @@ struct PillChoreography {
         guard !reducesMotion else { return [crossfading(to: state)] }
         switch scene.stage {
         case .budding: return forming(state, on: Self.spreading)
-        case .forming: return [PillBeat(scene: PillScene(state: state), curve: Self.inking)]
-        case .shown, .leaving: return changing(scene, to: state)
+        case .forming where !Self.crossesAnError(from: scene, to: state): return [PillBeat(scene: PillScene(state: state), curve: Self.inking)]
+        case .forming, .shown, .leaving: return changing(scene, to: state)
         }
     }
 
@@ -76,8 +71,12 @@ struct PillChoreography {
         PillBeat(scene: PillScene(state: state), curve: Self.crossfade)
     }
 
+    private static func crossesAnError(from scene: PillScene, to state: PillState) -> Bool {
+        scene.state.isFailure || state.isFailure
+    }
+
     private func changing(_ scene: PillScene, to state: PillState) -> [PillBeat] {
-        guard !state.isFailure else { return clearing(scene, thenForming: state) }
+        guard !Self.crossesAnError(from: scene, to: state) else { return clearing(scene, thenForming: state) }
         let swaps = scene.state.isListening && state.isListening
         return [PillBeat(scene: PillScene(state: state), curve: swaps ? Self.swapping : Self.morphing)]
     }

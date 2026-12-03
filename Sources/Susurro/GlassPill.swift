@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 
 enum PillState: Equatable {
@@ -12,22 +13,33 @@ enum PillState: Equatable {
     var isFailure: Bool {
         if case .failed = self { true } else { false }
     }
+
+    var accessibilityLabel: String {
+        switch self {
+        case .holding: "Grabando"
+        case .handsFree: "Grabando en manos libres"
+        case .processing: "Procesando"
+        case .failed(let reason): "Error: \(reason)"
+        }
+    }
 }
 
+@MainActor
 final class GlassPill {
-    private static let orderOutDeadline: TimeInterval = 1
+    private static let log = Logger(subsystem: "com.local.susurro", category: "overlay")
+    private static let visibilityAudit: TimeInterval = 0.35
     let panel = GlassPillPanel()
     private let display = PillDisplay()
     private let level = PillLevel()
     private let motion: PillMotionPreference
-    private var request = 0
-    private var awaited: PillState?
+    private var lifecycle = PillLifecycle()
 
     init(rhythm: PillRhythm = .live, motion: PillMotionPreference = .system) {
         self.motion = motion
         let host = NSHostingView(rootView: GlassPillView(display: display, level: level, rhythm: rhythm))
         host.sizingOptions = []
         panel.contentView = host
+        followDisplayEnvironment()
     }
 
     func showHolding() { show(.holding) }
@@ -38,107 +50,109 @@ final class GlassPill {
 
     func showError(_ reason: String) { show(.failed(reason)) }
 
-    func update(level rms: Float) {
-        DispatchQueue.main.async { [level] in level.hear(rms) }
-    }
-
-    func hide() {
-        awaited = nil
-        perform(choreography.hide(display.scene))
-    }
+    func hide() { send(.hide) }
 
     func cancel() {
-        awaited = nil
         level.silence()
-        perform(choreography.cancel(display.scene))
+        send(.cancel)
+    }
+
+    nonisolated func update(level rms: Float) {
+        Task { @MainActor [weak self] in self?.hear(rms) }
+    }
+
+    private func hear(_ rms: Float) {
+        guard lifecycle.isListening else { return }
+        level.hear(rms)
     }
 
     private func show(_ state: PillState) {
-        guard !isDissolving else { return awaited = state }
-        present(state)
+        let reducesMotion = motion.reducesMotion
+        lifecycle.reducesMotion = reducesMotion
+        display.reducesMotion = reducesMotion
+        send(.show(state))
     }
 
-    private func present(_ state: PillState) {
-        display.scale = panel.backingScaleFactor
-        display.reducesMotion = motion.reducesMotion
+    private func send(_ event: PillLifecycle.Event) {
+        for effect in lifecycle.handle(event) { perform(effect) }
+    }
+
+    private func perform(_ effect: PillLifecycle.Effect) {
+        switch effect {
+        case .placeUnderTheMouse: panel.place(on: .underTheMouse)
+        case .keepOnItsScreen: panel.place(on: panel.screen ?? .underTheMouse)
+        case .orderFront: orderFront()
+        case .announce(let state): announce(state)
+        case .animate(let scene, let curve): animate(to: scene, on: curve)
+        case .dissolve(let curve, let request): dissolve(on: curve, for: request)
+        case .wake(let event, let delay): after(delay) { pill in pill.send(event) }
+        case .orderOut: panel.orderOut(nil)
+        }
+    }
+
+    private func orderFront() {
         panel.orderFrontRegardless()
-        perform(choreography.show(state, over: display.scene))
+        after(Self.visibilityAudit) { pill in pill.auditVisibility() }
     }
 
-    private var choreography: PillChoreography {
-        PillChoreography(reducesMotion: display.reducesMotion)
+    private func announce(_ state: PillState) {
+        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested,
+                             userInfo: [.announcement: state.accessibilityLabel,
+                                        .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
-    private func perform(_ beats: [PillBeat]) {
-        guard !beats.isEmpty else { return }
-        request += 1
-        let request = request
-        for beat in beats {
-            guard beat.delay > 0 else { play(beat, for: request); continue }
-            after(beat.delay) { pill in pill.play(beat, for: request) }
-        }
-    }
-
-    private func play(_ beat: PillBeat, for request: Int) {
-        guard request == self.request else { return }
-        guard let scene = beat.scene else { return dissolve(with: beat.curve, for: request) }
+    private func animate(to scene: PillScene, on curve: PillCurve) {
         if scene.state == .processing, display.scene?.state != .processing {
-            display.waveStart = .now + beat.curve.duration
+            display.waveStart = .now + curve.duration
         }
-        withAnimation(beat.curve.animation) { display.scene = scene }
+        withAnimation(curve.animation) { display.scene = scene }
     }
 
-    private var isDissolving: Bool {
-        display.scene == nil && panel.isVisible
-    }
-
-    private func dissolve(with curve: PillCurve, for request: Int) {
+    private func dissolve(on curve: PillCurve, for request: Int) {
+        level.reset()
         withAnimation(curve.animation, completionCriteria: .removed) {
             display.scene = nil
         } completion: { [weak self] in
-            self?.dissolved(for: request)
+            self?.send(.glassRemoved(request: request))
         }
-        after(Self.orderOutDeadline) { pill in pill.dissolved(for: request) }
     }
 
-    private func dissolved(for request: Int) {
-        guard request == self.request, isDissolving else { return }
-        level.reset()
-        guard let state = awaited else { return panel.orderOut(nil) }
-        awaited = nil
-        present(state)
+    private func auditVisibility() {
+        guard case .shown = lifecycle.phase else { return }
+        let visibility = PanelVisibility(of: panel, showingGlass: display.scene != nil)
+        guard !visibility.isEffective else { return }
+        Self.log.error("pill presented but not visible: \(visibility.description, privacy: .public)")
     }
 
-    private func after(_ delay: TimeInterval, _ work: @escaping (GlassPill) -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self.map(work) }
-    }
-}
-
-final class GlassPillPanel: NSPanel {
-    init() {
-        super.init(contentRect: PillLayout.panel,
-                   styleMask: [.borderless, .nonactivatingPanel],
-                   backing: .buffered,
-                   defer: false)
-        isFloatingPanel = true
-        level = .screenSaver
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        hidesOnDeactivate = false
-        ignoresMouseEvents = true
-        isOpaque = false
-        backgroundColor = .clear
-        alphaValue = 1
-        hasShadow = false
+    private func followDisplayEnvironment() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.activeSpaceDidChangeNotification] {
+            _ = workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.displayEnvironmentChanged(name.rawValue) }
+            }
+        }
+        _ = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                                   object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.displayEnvironmentChanged("screens \(NSScreen.screens.map(\.frame))") }
+        }
     }
 
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
+    private func displayEnvironmentChanged(_ change: String) {
+        Self.log.notice("display environment: \(change, privacy: .public)")
+        send(.displayChanged)
+    }
+
+    private func after(_ delay: TimeInterval, _ work: @escaping @MainActor (GlassPill) -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            MainActor.assumeIsolated { self.map(work) }
+        }
+    }
 }
 
 @Observable
 final class PillDisplay {
     var scene: PillScene?
-    var scale: CGFloat = 2
     var reducesMotion = false
     var waveStart = Date.distantFuture
 }
@@ -215,7 +229,7 @@ struct PillRhythm {
 extension PillCurve {
     var animation: Animation {
         switch self {
-        case .spring(let duration, let bounce): .spring(duration: duration, bounce: bounce)
+        case .spring(let duration): .spring(duration: duration, bounce: 0)
         case .easeOut(let duration): .easeOut(duration: duration)
         case .easeInOut(let duration): .easeInOut(duration: duration)
         }

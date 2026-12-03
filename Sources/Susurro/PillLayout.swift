@@ -7,8 +7,6 @@ struct PillGeometry: Equatable {
     var bars: [CGRect] = []
     var dots: [CGRect] = []
     var reason: CGRect?
-
-    var group: CGRect { drop.map(voice.union) ?? voice }
 }
 
 struct PillScene: Equatable {
@@ -70,6 +68,7 @@ struct PillLayout {
     static let warningSize = CGSize(width: 18, height: 16)
 
     private static let thickness: CGFloat = 32
+    private static let restingHeight: CGFloat = 14
     private static let widest: CGFloat = 300
     private static let listeningVoiceWidth: CGFloat = 57
     private static let processingVoiceWidth: CGFloat = 52
@@ -92,6 +91,11 @@ struct PillLayout {
     init(scale: CGFloat, measuring measure: @escaping (String) -> CGFloat = { _ in 0 }) {
         self.scale = scale
         self.measure = measure
+    }
+
+    static func panelOrigin(onScreenWithVisibleFrame visible: CGRect) -> CGPoint {
+        let glassBottom = (panel.height - thickness) / 2
+        return CGPoint(x: (visible.midX - panel.width / 2).rounded(), y: (visible.minY + restingHeight - glassBottom).rounded())
     }
 
     static var flatBarHeight: CGFloat { bar.width }
@@ -126,10 +130,11 @@ struct PillLayout {
     }
 
     private func failure(reasonWidth: CGFloat) -> PillGeometry {
-        let chrome = 2 * Self.inset + Self.warningSize.width + Self.warningGap
+        let gap = reasonWidth > 0 ? Self.warningGap : 0
+        let chrome = 2 * Self.inset + Self.warningSize.width + gap
         let voice = capsule(width: min(Self.widest, chrome + reasonWidth))
         let reason = CGSize(width: voice.width - chrome, height: Self.reasonHeight)
-        let content = row(of: [Self.warningSize, reason], gap: Self.warningGap, in: voice)
+        let content = row(of: [Self.warningSize, reason], gap: gap, in: voice)
         return PillGeometry(voice: voice, sign: content[0], reason: content[1])
     }
 

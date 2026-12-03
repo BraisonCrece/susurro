@@ -71,12 +71,35 @@ final class PillLayoutTests: XCTestCase {
         }
     }
 
-    func testEveryGroupIsEvenWideSoItCentersOnTheWholePointAtTheCenterOfThePanel() {
-        for geometry in everyRestingGeometry(scale: 2) {
-            XCTAssertTrue(Int(geometry.group.width).isMultiple(of: 2), "\(geometry.group)")
-            XCTAssertEqual(geometry.group.midX, PillLayout.panel.midX)
-            XCTAssertEqual(geometry.group.midY, PillLayout.panel.midY)
+    func testEveryRestingPillIsEvenWideSoItCentersOnTheWholePointAtTheCenterOfThePanel() {
+        for (layout, state) in everyRestingState(scale: 2) {
+            let pose = layout.pose(of: PillScene(state: state))
+            let glass = pose.drop.union(pose.voice)
+            XCTAssertTrue(Int(glass.width).isMultiple(of: 2), "\(glass)")
+            XCTAssertEqual(glass.midX, PillLayout.panel.midX)
+            XCTAssertEqual(glass.midY, PillLayout.panel.midY)
         }
+    }
+
+    func testAnErrorWithoutWordsIsItsWarningAloneCenteredInItsCapsule() {
+        let failure = PillLayout(scale: 2) { _ in 0 }.geometry(of: .failed(""))
+        XCTAssertEqual(failure.voice, CGRect(x: 138, y: 32, width: 44, height: 32))
+        XCTAssertEqual(failure.sign?.midX, failure.voice.midX)
+        XCTAssertEqual(failure.reason?.width, 0)
+        XCTAssertEqual(failure.reason?.height, 16)
+    }
+
+    func testThePillRestsFourteenPointsAboveTheBottomOfTheScreensVisibleFrameCenteredOnIt() {
+        let visible = CGRect(x: 1512, y: 70, width: 1920, height: 1010)
+        let origin = PillLayout.panelOrigin(onScreenWithVisibleFrame: visible)
+        let glass = PillLayout(scale: 2).geometry(of: .processing).voice
+        XCTAssertEqual(origin.x + PillLayout.panel.width / 2, visible.midX)
+        XCTAssertEqual(origin.y + PillLayout.panel.height - glass.maxY, visible.minY + 14)
+    }
+
+    func testThePanelStandsOnWholePointsOnAnOddWideScreen() {
+        let origin = PillLayout.panelOrigin(onScreenWithVisibleFrame: CGRect(x: 0, y: 25, width: 1511, height: 900))
+        XCTAssertEqual(origin, CGPoint(x: (origin.x).rounded(), y: (origin.y).rounded()))
     }
 
     func testOnARetinaScreenEveryMarkSitsExactlyAtTheCenterOfItsGlass() {
@@ -101,9 +124,13 @@ final class PillLayoutTests: XCTestCase {
     }
 
     private func everyRestingGeometry(scale: CGFloat) -> [PillGeometry] {
+        everyRestingState(scale: scale).map { layout, state in layout.geometry(of: state) }
+    }
+
+    private func everyRestingState(scale: CGFloat) -> [(PillLayout, PillState)] {
         let layout = PillLayout(scale: scale)
-        return [layout.geometry(of: .holding), layout.geometry(of: .handsFree), layout.geometry(of: .processing)]
-            + reasonWidths.map { width in PillLayout(scale: scale) { _ in width }.geometry(of: .failed("reason")) }
+        return [(layout, .holding), (layout, .handsFree), (layout, .processing)]
+            + reasonWidths.map { width in (PillLayout(scale: scale) { _ in width }, .failed("reason")) }
     }
 
     private func geometry(of state: PillState) -> PillGeometry {

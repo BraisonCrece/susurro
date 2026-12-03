@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Susurro
 
@@ -22,12 +23,21 @@ final class PillChoreographyTests: XCTestCase {
         }
     }
 
-    func testAChangeOnAShownPillMorphsInOneBeatWithoutBouncing() {
-        for (from, to) in [(PillState.holding, PillState.processing), (.processing, .holding), (failure, .holding), (.holding, .handsFree)] {
+    func testAChangeOnAShownPillMorphsInOneBeatOnASpringThatNeverOvershoots() {
+        for (from, to) in [(PillState.holding, PillState.processing), (.processing, .holding), (.holding, .handsFree)] {
             let beats = full.show(to, over: scene(from))
             XCTAssertEqual(beats.map(\.scene), [scene(to)], "\(from) to \(to)")
             XCTAssertEqual(beats.first?.delay, 0)
-            XCTAssertEqual(beats.first?.curve.bounce, 0, "\(from) to \(to)")
+            guard let curve = beats.first?.curve else { continue }
+            XCTAssertEqual(curve.animation, .spring(duration: curve.duration, bounce: 0), "\(from) to \(to)")
+        }
+    }
+
+    func testLeavingAnErrorClearsItsWordsBeforeTheGlassReshapes() {
+        for to in [PillState.holding, .handsFree, .processing] {
+            let beats = full.show(to, over: scene(failure))
+            XCTAssertEqual(beats.map(\.scene), [scene(failure, .leaving), scene(to, .forming), scene(to)], "\(to)")
+            XCTAssertTrue(beats.map(\.delay).isStrictlyIncreasing, "\(to)")
         }
     }
 
@@ -38,7 +48,7 @@ final class PillChoreographyTests: XCTestCase {
             guard beats.count == 3 else { continue }
             XCTAssertEqual(beats[0].delay, 0)
             XCTAssertLessThan(beats[0].curve.duration, beats[1].curve.duration)
-            XCTAssertEqual(beats[1].curve.bounce, 0)
+            XCTAssertEqual(beats[1].curve.animation, .spring(duration: beats[1].curve.duration, bounce: 0))
             XCTAssertTrue(beats.map(\.delay).isStrictlyIncreasing)
             XCTAssertLessThan(beats[2].delay - beats[1].delay, beats[1].curve.duration)
         }
@@ -47,6 +57,13 @@ final class PillChoreographyTests: XCTestCase {
     func testAChangeDuringTheAppearFinishesTheAppearInTheNewState() {
         XCTAssertEqual(full.show(.handsFree, over: scene(.holding, .budding)).map(\.scene), [scene(.handsFree, .forming), scene(.handsFree)])
         XCTAssertEqual(full.show(.handsFree, over: scene(.holding, .forming)).map(\.scene), [scene(.handsFree)])
+    }
+
+    func testAnErrorDuringTheAppearClearsTheInkBeforeTheGlassWidensToItsWords() {
+        XCTAssertEqual(full.show(failure, over: scene(.processing, .forming)).map(\.scene),
+                       [scene(.processing, .leaving), scene(failure, .forming), scene(failure)])
+        XCTAssertEqual(full.show(.holding, over: scene(failure, .forming)).map(\.scene),
+                       [scene(failure, .leaving), scene(.holding, .forming), scene(.holding)])
     }
 
     func testAShowDuringAHideLightsTheInkAgainOnTheGlassThatIsStillThere() {
