@@ -22,6 +22,7 @@ struct Config {
     /// burst dictations continue the sentence naturally. Off ⇒ nothing but the audio ever
     /// leaves the machine.
     var useCursorContext: Bool
+    var paragraphsInLongDictations: Bool
     /// Terms Whisper tends to misspell (product names, jargon). They bias the transcription
     /// and the refiner enforces their exact spelling.
     var dictionary: [String]
@@ -111,6 +112,7 @@ struct Config {
         var languages: [String]?
         var systemPrompt: String?
         var useCursorContext: Bool?
+        var paragraphsInLongDictations: Bool?
         var dictionary: [String]?
         var corrections: [String: String]?
         var technicalApps: [String]?
@@ -125,6 +127,7 @@ struct Config {
             languages: languages.isEmpty ? nil : languages,
             systemPrompt: systemPrompt == Self.defaultSystemPrompt ? nil : systemPrompt,
             useCursorContext: useCursorContext ? nil : false,
+            paragraphsInLongDictations: paragraphsInLongDictations ? nil : false,
             dictionary: dictionary.isEmpty ? nil : dictionary,
             corrections: corrections.isEmpty ? nil : corrections,
             technicalApps: technicalApps == Self.defaultTechnicalApps ? nil : technicalApps
@@ -145,6 +148,7 @@ struct Config {
             languages: stored.languages ?? legacyLanguage ?? [],
             systemPrompt: stored.systemPrompt ?? defaultSystemPrompt,
             useCursorContext: stored.useCursorContext ?? true,
+            paragraphsInLongDictations: stored.paragraphsInLongDictations ?? true,
             dictionary: stored.dictionary ?? [],
             corrections: stored.corrections ?? [:],
             technicalApps: stored.technicalApps ?? defaultTechnicalApps

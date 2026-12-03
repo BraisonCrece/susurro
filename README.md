@@ -71,6 +71,10 @@ action as **Pegar último dictado**, next to **Copiar último dictado**.
   the audio leaves your machine.
 - **Spoken lists.** "para la compra: uno manzanas, dos plátanos…" comes out as a numbered
   list, keeping your intro line.
+- **Paragraphs in long dictations.** A dictation of 50 words or more comes out in complete
+  sentences, with a blank line wherever the idea changes — same words, easier to read. Never
+  in technical mode or single-line fields. Toggle it in settings (**Párrafos en dictados
+  largos**, `paragraphsInLongDictations`).
 - **Dictated punctuation.** "coma", "punto", "question mark"… become the marks themselves.
 - **Identifier casing.** "user id en camel case" → `userId`, "max retries en snake case en
   mayúsculas" → `MAX_RETRIES`.
@@ -112,7 +116,7 @@ codes in order of preference; empty = pure auto-detection; the legacy `language`
 still read), `dictionary` (array of terms for the personal dictionary), `corrections`
 (object mapping habitual mishearings to their exact spelling, e.g. `{"clod": "Claude"}` —
 applied deterministically on whole words, before and independently of the refiner),
-`useCursorContext` (default `true`), and `technicalApps` (array of bundle IDs that trigger
+`useCursorContext` (default `true`), `paragraphsInLongDictations` (default `true`), and `technicalApps` (array of bundle IDs that trigger
 technical mode). The `GROQ_API_KEY` environment variable is also honored.
 
 ## Permissions

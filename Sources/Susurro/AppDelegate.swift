@@ -241,12 +241,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func transcribe(_ recording: Recording) {
         let pipeline = DictationPipeline(config: config)
         // Captured now, while the caret is still where the text will land.
-        let context = config.useCursorContext ? FocusContext.textBeforeCaret() : nil
+        let focus = FocusContext.read(includingText: config.useCursorContext)
         let frontApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let technical = frontApp.map(config.technicalApps.contains) ?? false
 
         Task {
-            let outcome = await pipeline.run(recording: recording, context: context, technical: technical)
+            let outcome = await pipeline.run(recording: recording, context: focus.textBeforeCaret,
+                                             technical: technical, field: focus.field)
             await MainActor.run { self.finish(with: outcome) }
         }
     }

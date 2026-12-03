@@ -3,11 +3,14 @@ import Foundation
 /// Assembles the refiner's system prompt: the (possibly user-customized) base rules plus
 /// the dynamic per-dictation blocks.
 enum PromptBuilder {
-    static func systemPrompt(config: Config, context: String?, technical: Bool,
+    static func systemPrompt(config: Config, context: String?, technical: Bool, layout: TextLayout,
                              detectedLanguage: String? = nil) -> String {
         var sections = [config.systemPrompt]
         if technical {
             sections.append(technicalBlock)
+        }
+        if layout == .paragraphs {
+            sections.append(paragraphsBlock)
         }
         if !config.languages.isEmpty {
             sections.append(languagesBlock(config.languages, detected: detectedLanguage))
@@ -39,6 +42,18 @@ enum PromptBuilder {
         }
         return block
     }
+
+    static let paragraphsBlock = """
+    Long dictation: lay it out for reading.
+    - Split run-on speech into complete sentences, using punctuation only.
+    - Start a new paragraph, separated by one blank line, where the speaker moves on to a \
+    new idea. A paragraph usually holds 2–4 sentences; a text about a single idea stays one \
+    paragraph.
+    - Never add, drop, reorder or reword words for the layout.
+    - No headings or markdown. Spoken enumerations still follow the list rule.
+    - Never begin or end the output with a line break. When an existing text is given \
+    below, the output continues it.
+    """
 
     private static let technicalBlock = """
     Technical target: the text lands in a code editor or terminal. When the dictation reads \

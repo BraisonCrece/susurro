@@ -26,7 +26,8 @@ struct DictationPipeline {
         var errorDescription: String? { "el refinador devolvió una respuesta vacía" }
     }
 
-    func run(recording: Recording, context: String?, technical: Bool) async -> DictationOutcome {
+    func run(recording: Recording, context: String?, technical: Bool,
+             field: FieldKind) async -> DictationOutcome {
         defer { recording.removeFile() }
         let client = GroqClient(config: config)
         let transcription: GroqClient.Transcription
@@ -41,13 +42,15 @@ struct DictationPipeline {
         // transcript: the refiner sees the right spelling, and so does the raw fallback.
         let raw = Corrections.apply(config.corrections, to: screened.text)
         guard !raw.isEmpty else { return .empty }
+        let layout = Paragraphs.layout(for: raw, enabled: config.paragraphsInLongDictations,
+                                       technical: technical, field: field)
 
         // Refinement is an enhancement, never a gate: once Whisper heard the words, text
         // WILL land. If the refiner errors out or eats the transcript, the raw transcript
         // is delivered as-is — the words are the user's, the polish is optional.
         do {
             let clean = try await cleanupWithFallback(client: client, raw: raw, context: context,
-                                                      technical: technical,
+                                                      technical: technical, layout: layout,
                                                       detectedLanguage: transcription.language)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !clean.isEmpty else { throw EmptyRefinement() }
@@ -81,17 +84,18 @@ struct DictationPipeline {
     /// Groq rate-limits per model, so when the configured model runs out of daily tokens
     /// (HTTP 429) the dictation still lands via the fallback model's own budget.
     private func cleanupWithFallback(client: GroqClient, raw: String, context: String?,
-                                     technical: Bool, detectedLanguage: String?) async throws -> String {
+                                     technical: Bool, layout: TextLayout,
+                                     detectedLanguage: String?) async throws -> String {
         do {
             return try await client.cleanup(transcript: raw, model: config.cleanupModel,
-                                            context: context, technical: technical,
+                                            context: context, technical: technical, layout: layout,
                                             detectedLanguage: detectedLanguage)
         } catch GroqClient.ClientError.http(429, _)
             where config.cleanupModel != Config.fallbackCleanupModel {
             NSLog("[Susurro] %@ rate-limited, retrying with %@",
                   config.cleanupModel, Config.fallbackCleanupModel)
             return try await client.cleanup(transcript: raw, model: Config.fallbackCleanupModel,
-                                            context: context, technical: technical,
+                                            context: context, technical: technical, layout: layout,
                                             detectedLanguage: detectedLanguage)
         }
     }

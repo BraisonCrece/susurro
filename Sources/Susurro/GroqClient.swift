@@ -72,7 +72,7 @@ struct GroqClient {
     }
 
     func cleanup(transcript: String, model: String, context: String?, technical: Bool,
-                 detectedLanguage: String?) async throws -> String {
+                 layout: TextLayout, detectedLanguage: String?) async throws -> String {
         var request = makeRequest(path: "chat/completions", contentType: "application/json")
         request.httpBody = try JSONEncoder().encode(ChatRequest(
             model: model,
@@ -81,6 +81,7 @@ struct GroqClient {
                 .init(role: "system",
                       content: PromptBuilder.systemPrompt(config: config, context: context,
                                                           technical: technical,
+                                                          layout: layout,
                                                           detectedLanguage: detectedLanguage)),
                 // Bare transcripts that read like requests ("escríbeme un resumen…") get
                 // executed by the model instead of transcribed; the tags mark them as data.

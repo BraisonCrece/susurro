@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var transcriptionModel: String
     @State private var cleanupModel: String
     @State private var useCursorContext: Bool
+    @State private var paragraphsInLongDictations: Bool
     @State private var dictionary: [String]
     @State private var pasteShortcut: KeyboardShortcuts.Shortcut?
     @State private var newTerm = ""
@@ -33,6 +34,7 @@ struct SettingsView: View {
         _transcriptionModel = State(initialValue: initial.transcriptionModel)
         _cleanupModel = State(initialValue: initial.cleanupModel)
         _useCursorContext = State(initialValue: initial.useCursorContext)
+        _paragraphsInLongDictations = State(initialValue: initial.paragraphsInLongDictations)
         _dictionary = State(initialValue: initial.dictionary)
         _pasteShortcut = State(initialValue: KeyboardShortcuts.getShortcut(for: .pasteLastDictation))
     }
@@ -125,6 +127,13 @@ struct SettingsView: View {
                     .foregroundColor(.secondary)
             }
             Section {
+                Toggle("Párrafos en dictados largos", isOn: $paragraphsInLongDictations)
+            } footer: {
+                Text("Un dictado largo llega en oraciones completas y en párrafos donde cambia la idea, con tus mismas palabras.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
                 KeyboardShortcuts.Recorder("Pegar último dictado", shortcut: $pasteShortcut)
             } footer: {
                 Text("Pega lo último que dictaste donde esté el cursor y lo deja en el portapapeles, por si se perdió porque ningún campo tenía el foco.")
@@ -213,6 +222,7 @@ struct SettingsView: View {
         config.transcriptionModel = transcriptionModel
         config.cleanupModel = cleanupModel
         config.useCursorContext = useCursorContext
+        config.paragraphsInLongDictations = paragraphsInLongDictations
         config.dictionary = dictionary
         onSave(config)
     }

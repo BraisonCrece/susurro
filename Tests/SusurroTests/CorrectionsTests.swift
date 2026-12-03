@@ -90,6 +90,7 @@ final class EnforcedVocabularyTests: XCTestCase {
     func testMergesDictionaryAndCorrectionTargetsWithoutDuplicates() {
         let config = Config(groqApiKey: "", transcriptionModel: "", cleanupModel: "",
                             languages: [], systemPrompt: "", useCursorContext: true,
+                            paragraphsInLongDictations: true,
                             dictionary: ["Whitebox", "Sorbet"],
                             corrections: ["white box": "Whitebox", "clod": "Claude"],
                             technicalApps: [])

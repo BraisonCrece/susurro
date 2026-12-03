@@ -6,25 +6,36 @@ import ApplicationServices
 /// the refiner continue an existing sentence naturally and the injector decide the leading
 /// space exactly. Not every app exposes its text over AX (some Electron apps, web views) —
 /// callers must treat nil as "unknown".
-enum FocusContext {
-    static func textBeforeCaret(maxLength: Int = 200) -> String? {
+struct FocusContext {
+    let field: FieldKind
+    let textBeforeCaret: String?
+
+    static let unreadable = FocusContext(field: .unknown, textBeforeCaret: nil)
+
+    static func read(includingText: Bool, maxLength: Int = 200) -> FocusContext {
+        guard let focused = focusedElement() else { return .unreadable }
+        let subrole = focused.stringValue(of: kAXSubroleAttribute)
+        let field = FieldKind(role: focused.stringValue(of: kAXRoleAttribute), subrole: subrole)
+
+        // Never read (nor ship to the cloud) password fields. Secure fields are regular
+        // AXTextFields with the AXSecureTextField SUBrole, so that is the attribute to
+        // check (macOS already refuses to expose their content, this is defense in depth).
+        let isPassword = subrole == NSAccessibility.Subrole.secureTextField.rawValue
+        let text = includingText && !isPassword ? textBeforeCaret(in: focused, maxLength: maxLength) : nil
+        return FocusContext(field: field, textBeforeCaret: text)
+    }
+
+    private static func focusedElement() -> AXUIElement? {
         var focusedRef: CFTypeRef?
         let systemWide = AXUIElementCreateSystemWide()
         guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString,
                                             &focusedRef) == .success,
               let focusedRef, CFGetTypeID(focusedRef) == AXUIElementGetTypeID()
         else { return nil }
-        let focused = focusedRef as! AXUIElement
+        return focusedRef as! AXUIElement
+    }
 
-        // Never read (nor ship to the cloud) password fields. Secure fields are regular
-        // AXTextFields with the AXSecureTextField SUBrole, so that is the attribute to
-        // check (macOS already refuses to expose their content, this is defense in depth).
-        var subroleRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(focused, kAXSubroleAttribute as CFString, &subroleRef) == .success,
-           subroleRef as? String == NSAccessibility.Subrole.secureTextField.rawValue {
-            return nil
-        }
-
+    private static func textBeforeCaret(in focused: AXUIElement, maxLength: Int) -> String? {
         var rangeRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(focused, kAXSelectedTextRangeAttribute as CFString,
                                             &rangeRef) == .success,
@@ -47,5 +58,33 @@ enum FocusContext {
               let text = textRef as? String
         else { return nil }
         return text
+    }
+}
+
+enum FieldKind: Equatable {
+    case singleLine
+    case multiLine
+    case unknown
+
+    private typealias Role = NSAccessibility.Role
+    private typealias Subrole = NSAccessibility.Subrole
+
+    init(role: String?, subrole: String?) {
+        switch (role, subrole) {
+        case (_, Subrole.searchField.rawValue), (Role.textField.rawValue, _), (Role.comboBox.rawValue, _):
+            self = .singleLine
+        case (Role.textArea.rawValue, _):
+            self = .multiLine
+        default:
+            self = .unknown
+        }
+    }
+}
+
+private extension AXUIElement {
+    func stringValue(of attribute: String) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(self, attribute as CFString, &value) == .success else { return nil }
+        return value as? String
     }
 }
