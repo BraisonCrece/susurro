@@ -6,9 +6,8 @@ enum TextLayout: Equatable {
 enum Paragraphs {
     static let minimumWords = 50
 
-    static func layout(for transcript: String, enabled: Bool, technical: Bool,
-                       field: FieldKind) -> TextLayout {
-        guard enabled, !technical, field != .singleLine, isLong(transcript) else { return .asDictated }
+    static func layout(for transcript: String, enabled: Bool, field: FieldKind) -> TextLayout {
+        guard enabled, field != .singleLine, isLong(transcript) else { return .asDictated }
         return .paragraphs
     }
 

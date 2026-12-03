@@ -42,8 +42,7 @@ struct DictationPipeline {
         // transcript: the refiner sees the right spelling, and so does the raw fallback.
         let raw = Corrections.apply(config.corrections, to: screened.text)
         guard !raw.isEmpty else { return .empty }
-        let layout = Paragraphs.layout(for: raw, enabled: config.paragraphsInLongDictations,
-                                       technical: technical, field: field)
+        let layout = Paragraphs.layout(for: raw, enabled: config.paragraphsInLongDictations, field: field)
 
         // Refinement is an enhancement, never a gate: once Whisper heard the words, text
         // WILL land. If the refiner errors out or eats the transcript, the raw transcript

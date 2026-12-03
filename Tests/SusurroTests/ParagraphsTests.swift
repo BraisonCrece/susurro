@@ -24,10 +24,6 @@ final class ParagraphsGateTests: XCTestCase {
         XCTAssertEqual(layout(for: long, enabled: false), .asDictated)
     }
 
-    func testATechnicalAppKeepsItAsDictated() {
-        XCTAssertEqual(layout(for: long, technical: true), .asDictated)
-    }
-
     func testASingleLineFieldKeepsItAsDictated() {
         XCTAssertEqual(layout(for: long, field: .singleLine), .asDictated)
     }
@@ -36,9 +32,9 @@ final class ParagraphsGateTests: XCTestCase {
         XCTAssertEqual(layout(for: long, field: .unknown), .paragraphs)
     }
 
-    private func layout(for transcript: String, enabled: Bool = true, technical: Bool = false,
+    private func layout(for transcript: String, enabled: Bool = true,
                         field: FieldKind = .unknown) -> TextLayout {
-        Paragraphs.layout(for: transcript, enabled: enabled, technical: technical, field: field)
+        Paragraphs.layout(for: transcript, enabled: enabled, field: field)
     }
 
     private static func words(_ count: Int) -> String {
@@ -86,6 +82,12 @@ final class ParagraphsPromptTests: XCTestCase {
     func testParagraphsAddTheirBlockAfterTheUntouchedBaseRules() {
         let prompt = systemPrompt(layout: .paragraphs)
         XCTAssertTrue(prompt.hasPrefix(Config.defaultSystemPrompt))
+        XCTAssertTrue(prompt.contains(PromptBuilder.paragraphsBlock))
+    }
+
+    func testATechnicalAppStillGetsParagraphs() {
+        let prompt = PromptBuilder.systemPrompt(config: config, context: nil, technical: true, layout: .paragraphs)
+        XCTAssertTrue(prompt.contains("Technical target"))
         XCTAssertTrue(prompt.contains(PromptBuilder.paragraphsBlock))
     }
 

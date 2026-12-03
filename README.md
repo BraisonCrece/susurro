@@ -73,8 +73,8 @@ action as **Pegar último dictado**, next to **Copiar último dictado**.
   list, keeping your intro line.
 - **Paragraphs in long dictations.** A dictation of 50 words or more comes out in complete
   sentences, with a blank line wherever the idea changes — same words, easier to read. Never
-  in technical mode or single-line fields. Toggle it in settings (**Párrafos en dictados
-  largos**, `paragraphsInLongDictations`).
+  in single-line fields. Toggle it in settings (**Párrafos en dictados largos**,
+  `paragraphsInLongDictations`).
 - **Dictated punctuation.** "coma", "punto", "question mark"… become the marks themselves.
 - **Identifier casing.** "user id en camel case" → `userId`, "max retries en snake case en
   mayúsculas" → `MAX_RETRIES`.
