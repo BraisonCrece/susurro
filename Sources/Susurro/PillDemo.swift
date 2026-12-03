@@ -6,7 +6,6 @@ final class PillDemo: NSObject, NSApplicationDelegate {
     enum Variant: String, CaseIterable {
         case current
         case glass
-        case glassForcedKey = "glass-forced-key"
     }
 
     enum Stage: String, CaseIterable {
@@ -33,7 +32,7 @@ final class PillDemo: NSObject, NSApplicationDelegate {
     private static let dwell: TimeInterval = 2.5
     private static let dictationBeforeCancel: TimeInterval = 1
     private let variant: Variant
-    private lazy var pill = variant.makePill()
+    private lazy var pill = variant.makePill(rhythm: .live)
     private var backdrops: [Backdrop: NSWindow] = [:]
     private var primaryScreen: NSScreen { NSScreen.screens[0] }
 
@@ -195,11 +194,10 @@ protocol DemoPill: AnyObject {
 }
 
 extension PillDemo.Variant {
-    func makePill() -> any DemoPill {
+    func makePill(rhythm: PillRhythm) -> any DemoPill {
         switch self {
         case .current: CurrentPill()
-        case .glass: GlassPill()
-        case .glassForcedKey: GlassPill(look: .forcedActive)
+        case .glass: GlassPill(rhythm: rhythm)
         }
     }
 }

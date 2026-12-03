@@ -36,7 +36,7 @@ capture_variant() {
 
 main() {
   local variants=("$@")
-  ((${#variants[@]})) || variants=(current glass glass-forced-key)
+  ((${#variants[@]})) || variants=(current glass)
   require_screen_recording
   swift build --quiet
   mkdir -p "$shots"

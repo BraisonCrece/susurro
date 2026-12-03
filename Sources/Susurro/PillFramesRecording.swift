@@ -14,7 +14,7 @@ extension PillFrames {
         private let variant: PillDemo.Variant
         private let backdrop: PillDemo.Backdrop
         private let folder: URL
-        private lazy var pill = variant.makePill()
+        private lazy var pill = variant.makePill(rhythm: .frozen)
         private var backdropWindow: NSWindow?
         private var marks: [Mark] = []
 
