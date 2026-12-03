@@ -28,7 +28,7 @@ enum PillState: Equatable {
 final class GlassPill {
     private static let log = Logger(subsystem: "com.local.susurro", category: "overlay")
     private static let visibilityAudit: TimeInterval = 0.35
-    let panel = GlassPillPanel()
+    private(set) var panel = GlassPillPanel()
     private let display = PillDisplay()
     private let level = PillLevel()
     private let motion: PillMotionPreference
@@ -87,12 +87,22 @@ final class GlassPill {
         case .dissolve(let curve, let request): dissolve(on: curve, for: request)
         case .wake(let event, let delay): after(delay) { pill in pill.send(event) }
         case .orderOut: panel.orderOut(nil)
+        case .rebuildPanel: rebuildPanel()
         }
     }
 
     private func orderFront() {
         panel.orderFrontRegardless()
         after(Self.visibilityAudit) { pill in pill.auditVisibility() }
+    }
+
+    private func rebuildPanel() {
+        Self.log.notice("rebuilding the pill panel")
+        let stranded = panel
+        panel = GlassPillPanel()
+        panel.setFrame(stranded.frame, display: false)
+        panel.contentView = stranded.contentView
+        stranded.orderOut(nil)
     }
 
     private func announce(_ state: PillState) {
@@ -122,6 +132,7 @@ final class GlassPill {
         let visibility = PanelVisibility(of: panel, showingGlass: display.scene != nil)
         guard !visibility.isEffective else { return }
         Self.log.error("pill presented but not visible: \(visibility.description, privacy: .public)")
+        if visibility.isStrandedOffTheActiveSpace { send(.panelStranded) }
     }
 
     private func followDisplayEnvironment() {
@@ -129,18 +140,20 @@ final class GlassPill {
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
                      NSWorkspace.activeSpaceDidChangeNotification] {
             _ = workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.displayEnvironmentChanged(name.rawValue) }
+                MainActor.assumeIsolated { self?.displayEnvironmentChanged(name.rawValue, send: .displayChanged) }
             }
         }
         _ = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                    object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.displayEnvironmentChanged("screens \(NSScreen.screens.map(\.frame))") }
+            MainActor.assumeIsolated {
+                self?.displayEnvironmentChanged("screens \(NSScreen.screens.map(\.frame))", send: .screensRearranged)
+            }
         }
     }
 
-    private func displayEnvironmentChanged(_ change: String) {
+    private func displayEnvironmentChanged(_ change: String, send event: PillLifecycle.Event) {
         Self.log.notice("display environment: \(change, privacy: .public)")
-        send(.displayChanged)
+        send(event)
     }
 
     private func after(_ delay: TimeInterval, _ work: @escaping @MainActor (GlassPill) -> Void) {

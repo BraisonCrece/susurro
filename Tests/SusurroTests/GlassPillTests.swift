@@ -104,3 +104,18 @@ final class PillStateTests: XCTestCase {
         XCTAssertEqual(labels, ["Grabando", "Grabando en manos libres", "Procesando", "Error: Sin conexión con Groq"])
     }
 }
+
+@MainActor
+final class GlassPillPanelSwapTests: XCTestCase {
+    func testRearrangedScreensMoveThePillOntoAFreshPanelCarryingTheSameContent() {
+        let pill = GlassPill(rhythm: .frozen, motion: .reduced)
+        let stranded = pill.panel
+        let content = stranded.contentView
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        RunLoop.main.run(until: .now + 0.05)
+        XCTAssertFalse(pill.panel === stranded)
+        XCTAssertTrue(pill.panel.contentView === content)
+        XCTAssertNil(stranded.contentView)
+        XCTAssertFalse(stranded.isVisible)
+    }
+}

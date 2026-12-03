@@ -296,6 +296,87 @@ final class PillLifecycleTests: XCTestCase {
         XCTAssertTrue(pill.isOnAScreen)
     }
 
+    func testRearrangedScreensRebuildAHiddenPanelSoTheNextRevealStartsOnAFreshOne() {
+        var pill = StagedPill()
+        pill.send(.screensRearranged)
+        XCTAssertEqual(pill.rebuilds, 1)
+        XCTAssertFalse(pill.isOrderedIn)
+        XCTAssertEqual(pill.lifecycle.phase, .hidden)
+    }
+
+    func testRearrangedScreensRebuildAShownPanelAndBringItBackInFrontOnItsScreen() {
+        var pill = StagedPill.showing(.processing)
+        pill.unplugItsScreen()
+        XCTAssertEqual(pill.lifecycle.handle(.screensRearranged), [.rebuildPanel, .keepOnItsScreen, .orderFront])
+        pill.send(.screensRearranged)
+        XCTAssertTrue(pill.isOrderedIn)
+        XCTAssertTrue(pill.isOnAScreen)
+        XCTAssertEqual(pill.lifecycle.phase, .shown(.processing))
+    }
+
+    func testRearrangedScreensLeaveALeavingPillForTheNextRevealToPlace() {
+        for (moment, phase) in [(0.04, PillLifecycle.Phase.leaving), (0.2, .dissolving), (0.45, .dissolved)] {
+            var pill = StagedPill.showing(.holding, removalLatency: 0.3)
+            pill.send(.hide)
+            pill.wait(moment)
+            XCTAssertEqual(pill.lifecycle.phase, phase)
+            XCTAssertEqual(pill.lifecycle.handle(.screensRearranged), [], "rearranged while \(phase)")
+        }
+        var pill = StagedPill.showing(.holding)
+        pill.send(.hide)
+        pill.wait(0.2)
+        pill.send(.show(.handsFree))
+        XCTAssertEqual(pill.lifecycle.handle(.screensRearranged), [])
+    }
+
+    func testAStrandedShownPanelIsRebuiltInFrontOnItsScreen() {
+        var pill = StagedPill.showing(.holding)
+        XCTAssertEqual(pill.lifecycle.handle(.panelStranded), [.rebuildPanel, .keepOnItsScreen, .orderFront])
+        XCTAssertEqual(pill.lifecycle.phase, .shown(.holding))
+    }
+
+    func testAPanelStrandedAgainInTheSameRevealIsLeftAloneSoALockedScreenCannotLoop() {
+        var pill = StagedPill.showing(.holding)
+        pill.send(.panelStranded)
+        pill.wait(0.35)
+        XCTAssertEqual(pill.lifecycle.handle(.panelStranded), [])
+        XCTAssertEqual(pill.rebuilds, 1)
+        XCTAssertTrue(pill.isOrderedIn)
+    }
+
+    func testEveryNewRevealMayRescueAStrandedPanelOnceMore() {
+        var pill = StagedPill.showing(.holding)
+        pill.send(.panelStranded)
+        pill.send(.show(.processing))
+        pill.wait(1)
+        pill.send(.panelStranded)
+        pill.send(.panelStranded)
+        pill.send(.hide)
+        pill.wait(2)
+        pill.send(.show(.holding))
+        pill.wait(1)
+        pill.send(.panelStranded)
+        XCTAssertEqual(pill.rebuilds, 3)
+        XCTAssertTrue(pill.isOrderedIn)
+    }
+
+    func testAStrandedReportForAPillThatIsNotShownChangesNothing() {
+        var lifecycle = PillLifecycle()
+        XCTAssertEqual(lifecycle.handle(.panelStranded), [])
+        var pill = StagedPill.showing(.holding, removalLatency: 0.3)
+        pill.send(.hide)
+        for moment in [0.04, 0.16, 0.25] {
+            pill.wait(moment)
+            XCTAssertEqual(pill.lifecycle.handle(.panelStranded), [], "stranded while \(pill.lifecycle.phase)")
+        }
+        pill.send(.show(.handsFree))
+        pill.send(.hide)
+        pill.wait(0.2)
+        pill.send(.show(.holding))
+        XCTAssertEqual(pill.lifecycle.phase, .awaiting(.holding))
+        XCTAssertEqual(pill.lifecycle.handle(.panelStranded), [])
+    }
+
     func testEveryRevealChecksItsScreenEvenWhenTheDisplayNoticeNeverArrived() {
         var pill = StagedPill.showing(.holding)
         pill.unplugItsScreen()
@@ -360,6 +441,7 @@ private struct StagedPill {
     private(set) var placements = 0
     private(set) var orderOuts = 0
     private(set) var dissolves = 0
+    private(set) var rebuilds = 0
     private(set) var scene: PillScene?
     private(set) var announcements: [PillState] = []
     private let removalLatency: TimeInterval?
@@ -408,6 +490,9 @@ private struct StagedPill {
         case .orderOut:
             isOrderedIn = false
             orderOuts += 1
+        case .rebuildPanel:
+            isOrderedIn = false
+            rebuilds += 1
         }
     }
 

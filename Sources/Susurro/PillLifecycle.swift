@@ -18,6 +18,8 @@ struct PillLifecycle {
         case glassFaded(request: Int)
         case glassRemoved(request: Int)
         case displayChanged
+        case screensRearranged
+        case panelStranded
     }
 
     enum Effect: Equatable {
@@ -29,14 +31,17 @@ struct PillLifecycle {
         case dissolve(PillCurve, request: Int)
         case wake(Event, after: TimeInterval)
         case orderOut
+        case rebuildPanel
     }
 
     static let removalDeadline: TimeInterval = 1
+    private static let rebuiltInFront: [Effect] = [.rebuildPanel, .keepOnItsScreen, .orderFront]
 
     private(set) var phase = Phase.hidden
     var reducesMotion = false
     private var scene: PillScene?
     private var request = 0
+    private var hasRescuedThisReveal = false
 
     var isListening: Bool {
         guard case .shown(let state) = phase else { return false }
@@ -69,6 +74,12 @@ struct PillLifecycle {
             orderOut()
         case (.displayChanged, .shown):
             [.keepOnItsScreen, .orderFront]
+        case (.screensRearranged, .hidden):
+            [.rebuildPanel]
+        case (.screensRearranged, .shown):
+            Self.rebuiltInFront
+        case (.panelStranded, .shown) where !hasRescuedThisReveal:
+            rescueTheStrandedPanel()
         default:
             []
         }
@@ -77,7 +88,7 @@ struct PillLifecycle {
     private func isCurrent(_ event: Event) -> Bool {
         switch event {
         case .beat(_, let request), .glassFaded(let request), .glassRemoved(let request): request == self.request
-        case .show, .hide, .cancel, .displayChanged: true
+        case .show, .hide, .cancel, .displayChanged, .screensRearranged, .panelStranded: true
         }
     }
 
@@ -92,7 +103,13 @@ struct PillLifecycle {
     private mutating func reveal(_ state: PillState) -> [Effect] {
         let arrival = [placement, .orderFront, .announce(state)]
         phase = .shown(state)
+        hasRescuedThisReveal = false
         return arrival + perform(choreography.show(state, over: scene))
+    }
+
+    private mutating func rescueTheStrandedPanel() -> [Effect] {
+        hasRescuedThisReveal = true
+        return Self.rebuiltInFront
     }
 
     private mutating func leave(_ beats: [PillBeat]) -> [Effect] {

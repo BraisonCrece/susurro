@@ -59,6 +59,10 @@ struct PanelVisibility: CustomStringConvertible {
         windowAlpha > 0.99 && showsGlass && isOrderedIn && isOnActiveSpace && isUnoccluded && isOnAScreen
     }
 
+    var isStrandedOffTheActiveSpace: Bool {
+        isOrderedIn && !isOnActiveSpace
+    }
+
     private var isOnAScreen: Bool {
         screenFrames.contains { $0.intersects(frame) }
     }
