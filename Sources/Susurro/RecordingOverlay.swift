@@ -61,6 +61,7 @@ final class RecordingOverlay {
     private var presence = PillPresence()
     private var environmentObservers: [NSObjectProtocol] = []
     private static let log = Logger(subsystem: "com.local.susurro", category: "overlay")
+    private static let fadeOutDuration: CFTimeInterval = 0.18
 
     init() {
         let size = NSSize(width: 132, height: 40)
@@ -156,7 +157,9 @@ final class RecordingOverlay {
 
     private func fadeOut(token: Int) {
         panel.hasShadow = false
-        fadeContent(to: 0, over: 0.18) { [weak self] in self?.send(.hideFinished(token: token)) }
+        let finish: () -> Void = { [weak self] in self?.send(.hideFinished(token: token)) }
+        fadeContent(to: 0, over: Self.fadeOutDuration, then: finish)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.fadeOutDuration + 0.1, execute: finish)
     }
 
     private func orderOut() {
