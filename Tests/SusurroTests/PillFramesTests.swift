@@ -1,0 +1,205 @@
+#if DEBUG
+import XCTest
+@testable import Susurro
+
+final class PillFramesScriptTests: XCTestCase {
+    func testTheScriptWalksEveryTransitionOfTheDesign() {
+        XCTAssertEqual(PillFrames.Script.cues.map(\.mark), [
+            "01-appear-hold", "02-hold-hands-free", "03-hands-free-processing", "04-processing-error",
+            "05-error-hide",
+            "06-appear-hold", "07-hold-processing", "08-processing-hide",
+            "09-appear-hold", "10-hold-cancel",
+            "11-appear-hold", "12-hold-processing", "13-processing-hold", "14-hold-hide",
+        ])
+    }
+
+    func testEachChangeSettlesForAboutASecondExceptTheInterruption() {
+        let cues = PillFrames.Script.cues
+        let pauses = zip(cues, cues.dropFirst()).map { ($0.mark, ($1.at - $0.at)) }
+        for (mark, pause) in pauses where mark != "12-hold-processing" {
+            XCTAssert((0.9...1.2).contains(pause), "\(mark) settles for \(pause) s")
+        }
+        let interruption = pauses.first { $0.0 == "12-hold-processing" }?.1 ?? 0
+        XCTAssertEqual(interruption, 0.12, accuracy: 1e-9)
+    }
+
+    func testTheBareBackdropShowsBeforeTheFirstChange() {
+        XCTAssertGreaterThanOrEqual(PillFrames.Script.cues.first?.at ?? 0, 0.3)
+    }
+
+    func testTheLastChangeSettlesAndTheWholeRunStaysUnderTwentySeconds() {
+        let last = PillFrames.Script.cues.last?.at ?? .infinity
+        XCTAssertGreaterThanOrEqual(PillFrames.Script.duration, last + 0.9)
+        XCTAssertLessThan(PillFrames.Script.duration, 20)
+    }
+
+    func testOnlyHoldingAndHandsFreeHearTheVoice() {
+        let listening = PillFrames.Script.cues.filter(\.change.isListening).map(\.change)
+        XCTAssertEqual(Set(listening.map { "\($0)" }), ["enter(Susurro.PillDemo.Stage.hold)", "enter(Susurro.PillDemo.Stage.handsFree)"])
+        XCTAssertFalse(PillFrames.Change.enter(.cancel).isListening)
+        XCTAssertFalse(PillFrames.Change.hide.isListening)
+    }
+}
+
+final class PillFramesTimelineTests: XCTestCase {
+    func testTheClockCountsMillisecondsSinceItsOriginInHostTicks() {
+        let clock = PillFrames.Clock(origin: 5_000, nanosecondsPerTick: 125.0 / 3)
+        XCTAssertEqual(clock.milliseconds(at: 5_000), 0)
+        XCTAssertEqual(clock.milliseconds(at: 5_000 + 24_000_000), 1_000)
+        XCTAssertEqual(clock.milliseconds(at: 5_000 + 400_000), 17)
+    }
+
+    func testAFrameIsNamedByItsMillisecondsSoTheNamesSortInTimeOrder() {
+        XCTAssertEqual(PillFrames.FrameFile.name(at: 1_234), "001234.png")
+        XCTAssertEqual(PillFrames.FrameFile.milliseconds(of: "001234.png"), 1_234)
+        XCTAssertNil(PillFrames.FrameFile.milliseconds(of: "marks.csv"))
+        XCTAssertLessThan(PillFrames.FrameFile.name(at: 999), PillFrames.FrameFile.name(at: 10_000))
+    }
+
+    func testATransitionShowsTheFrameBeforeItsMarkThenSevenHundredMillisecondsOfFrames() {
+        let mark = PillFrames.Mark(name: "07-hold-processing", ms: 1_000)
+        XCTAssertEqual(mark.frames(in: [900, 983, 1_000, 1_017, 1_700, 1_717]), [983, 1_000, 1_017, 1_700])
+    }
+
+    func testAFrameBelongsToTheMarkCurrentAtItsTime() {
+        let marks = [PillFrames.Mark(name: "a", ms: 100), PillFrames.Mark(name: "b", ms: 500)]
+        XCTAssertNil(PillFrames.Mark.current(at: 99, in: marks))
+        XCTAssertEqual(PillFrames.Mark.current(at: 100, in: marks)?.name, "a")
+        XCTAssertEqual(PillFrames.Mark.current(at: 499, in: marks)?.name, "a")
+        XCTAssertEqual(PillFrames.Mark.current(at: 600, in: marks)?.name, "b")
+    }
+
+    func testMarksSurviveTheirCSV() {
+        let marks = [PillFrames.Mark(name: "01-appear-hold", ms: 512), PillFrames.Mark(name: "02-hold-hands-free", ms: 1_515)]
+        let csv = PillFrames.Mark.csv(marks)
+        XCTAssertTrue(csv.hasPrefix("mark,ms\n01-appear-hold,512\n"))
+        XCTAssertEqual(PillFrames.Mark.parse(csv: csv), marks)
+    }
+
+    func testTheCadenceIsTheMedianIntervalAndTheLongestGap() {
+        let cadence = PillFrames.Cadence(frameTimes: [0, 17, 33, 50, 100])
+        XCTAssertEqual(cadence?.median, 17)
+        XCTAssertEqual(cadence?.longestGap, 50)
+        XCTAssertNil(PillFrames.Cadence(frameTimes: [42]))
+    }
+
+    func testTheVideoHoldsEachFrameUntilTheNextOne() {
+        XCTAssertEqual(PillFrames.videoTimeline(of: [100, 117, 200]), """
+            ffconcat version 1.0
+            file 'frames/000100.png'
+            duration 0.017
+            file 'frames/000117.png'
+            duration 0.083
+            file 'frames/000200.png'
+            duration 0.017
+
+            """)
+    }
+
+    func testTheCaptureRegionCountsFromTheTopLeftOfItsScreen() {
+        let screen = CGRect(x: 0, y: 0, width: 1_512, height: 982)
+        let pill = CGRect(x: 596, y: 120, width: 320, height: 96)
+        XCTAssertEqual(PillFrames.captureRegion(of: pill, on: screen), CGRect(x: 596, y: 766, width: 320, height: 96))
+    }
+}
+
+final class PillFramesMetricTests: XCTestCase {
+    func testTheBoxWrapsEveryPixelThatChangedBeyondTheNoise() {
+        let backdrop = bitmap(width: 8, height: 6)
+        let frame = backdrop.painting([(column: 2, row: 1), (column: 5, row: 4)], gray: 0)
+        XCTAssertEqual(frame.boxOfChanges(since: backdrop), PillFrames.Box(minX: 1, maxX: 3, minY: 0.5, maxY: 2.5))
+    }
+
+    func testChangesWithinTheNoiseLeaveNoBox() {
+        let backdrop = bitmap(width: 8, height: 6)
+        let frame = backdrop.painting([(column: 3, row: 3)], gray: 250)
+        XCTAssertNil(frame.boxOfChanges(since: backdrop))
+    }
+
+    func testABoxMeasuresItsSizeAndCenterInPoints() {
+        let box = PillFrames.Box(minX: 104, maxX: 216, minY: 30, maxY: 66)
+        XCTAssertEqual([box.width, box.height, box.centerX, box.centerY], [112, 36, 160, 48])
+        XCTAssertEqual(PillFrames.Measurement(ms: 512, box: box).csvRow, "512,104.00,216.00,30.00,66.00,112.00,36.00,160.00,48.00")
+        XCTAssertEqual(PillFrames.Measurement(ms: 512, box: nil).csvRow, "512,,,,,,,,")
+    }
+
+    func testAFrameKeepsItsPixelsAndRetinaScaleThroughItsPNG() throws {
+        let blueGreenRedAlpha: [UInt8] = [10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 0, 0, 0, 255]
+        let image = try XCTUnwrap(PillFrames.image(fromBGRA: Data(blueGreenRedAlpha), width: 2, height: 2, bytesPerRow: 8))
+        let file = FileManager.default.temporaryDirectory.appending(path: "pill-frame-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        try PillFrames.savePNG(image, to: file, scale: 2)
+        let bitmap = try PillFrames.Bitmap(contentsOf: file)
+
+        XCTAssertEqual(bitmap.scale, 2)
+        XCTAssertEqual(Array(bitmap.rgba.prefix(8)), [30, 20, 10, 255, 60, 50, 40, 255])
+    }
+
+    private func bitmap(width: Int, height: Int) -> PillFrames.Bitmap {
+        PillFrames.Bitmap(width: width, height: height, scale: 2, rgba: Array(repeating: 255, count: width * height * 4))
+    }
+}
+
+final class PillFramesJumpTests: XCTestCase {
+    func testASmoothSpringRaisesNothing() {
+        let widths = (0...24).map { frame in 112 - 36 * settled(after: Double(frame) / 3) }
+        XCTAssertEqual(PillFrames.findings(in: frames(widths: widths)), [])
+    }
+
+    func testAMorphThatSnapsIsFlaggedWhereTheNewShapeLands() {
+        let findings = PillFrames.findings(in: frames(widths: [137, 137, 137, 66, 66, 66]))
+        XCTAssertEqual(findings, [PillFrames.Finding(ms: 51, note: "jumps: width -71.0 pt, center x -35.5 pt")])
+    }
+
+    func testAPillThatGrowsForASingleFrameIsFlaggedGrowingAndShrinkingBack() {
+        let findings = PillFrames.findings(in: frames(widths: [112, 112, 120, 112, 112]))
+        XCTAssertEqual(findings, [
+            PillFrames.Finding(ms: 34, note: "jumps: width +8.0 pt, center x +4.0 pt"),
+            PillFrames.Finding(ms: 51, note: "jumps: width -8.0 pt, center x -4.0 pt"),
+        ])
+    }
+
+    func testASteadyMotionCapturedAtUnevenIntervalsRaisesNothing() {
+        let measurements = [(0, 100.0), (17, 103.4), (50, 110.0), (67, 113.4), (100, 120.0)].map { ms, width in
+            PillFrames.Measurement(ms: ms, box: PillFrames.Box(minX: 0, maxX: width, minY: 0, maxY: 36))
+        }
+        XCTAssertEqual(PillFrames.findings(in: measurements), [])
+    }
+
+    func testThePillVanishingForASingleFrameIsFlagged() {
+        let measurements = frames(widths: [112, 112, 112]).enumerated().map { index, frame in
+            index == 1 ? PillFrames.Measurement(ms: frame.ms, box: nil) : frame
+        }
+        XCTAssertEqual(PillFrames.findings(in: measurements), [PillFrames.Finding(ms: 17, note: "the pill vanishes for a single frame")])
+    }
+
+    func testThePillShowingForASingleFrameIsFlagged() {
+        let measurements = [nil, PillFrames.Box(minX: 0, maxX: 10, minY: 0, maxY: 10), nil].enumerated().map {
+            PillFrames.Measurement(ms: $0.offset * 17, box: $0.element)
+        }
+        XCTAssertEqual(PillFrames.findings(in: measurements), [PillFrames.Finding(ms: 17, note: "the pill shows for a single frame")])
+    }
+
+    private func settled(after phase: Double) -> Double {
+        1 - (1 + phase) * exp(-phase)
+    }
+
+    private func frames(widths: [Double]) -> [PillFrames.Measurement] {
+        widths.enumerated().map { index, width in
+            PillFrames.Measurement(ms: index * 17, box: PillFrames.Box(minX: 0, maxX: width, minY: 30, maxY: 66))
+        }
+    }
+}
+
+private extension PillFrames.Bitmap {
+    func painting(_ pixels: [(column: Int, row: Int)], gray: UInt8) -> PillFrames.Bitmap {
+        var painted = rgba
+        for pixel in pixels {
+            let start = (pixel.row * width + pixel.column) * 4
+            painted.replaceSubrange(start..<start + 3, with: [gray, gray, gray])
+        }
+        return PillFrames.Bitmap(width: width, height: height, scale: scale, rgba: painted)
+    }
+}
+#endif

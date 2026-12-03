@@ -37,14 +37,29 @@ final class PillDemo: NSObject, NSApplicationDelegate {
     private var backdrops: [Backdrop: NSWindow] = [:]
     private var primaryScreen: NSScreen { NSScreen.screens[0] }
 
-    static func requested(by arguments: [String]) -> PillDemo? {
+    static func requested(by arguments: [String]) -> (any NSApplicationDelegate)? {
         guard let flag = arguments.firstIndex(of: "--pill-demo") else { return nil }
-        guard let variant = arguments.dropFirst(flag + 1).first.flatMap(Variant.init(rawValue:)) else {
-            let variants = Variant.allCases.map(\.rawValue).joined(separator: "|")
-            FileHandle.standardError.write(Data("usage: Susurro --pill-demo \(variants)\n".utf8))
-            exit(64)
-        }
-        return PillDemo(variant: variant)
+        guard let variant = arguments.dropFirst(flag + 1).first.flatMap(Variant.init(rawValue:)) else { exitWithUsage() }
+        guard let folder = value(of: "--frames", in: arguments) else { return PillDemo(variant: variant) }
+        let backdrop = value(of: "--backdrop", in: arguments).map(backdrop(named:)) ?? .light
+        return PillFrames.Recording(variant: variant, backdrop: backdrop, folder: URL(fileURLWithPath: folder))
+    }
+
+    private static func backdrop(named name: String) -> Backdrop {
+        guard let backdrop = Backdrop(rawValue: name) else { exitWithUsage() }
+        return backdrop
+    }
+
+    private static func value(of option: String, in arguments: [String]) -> String? {
+        arguments.firstIndex(of: option).flatMap { arguments.dropFirst($0 + 1).first }
+    }
+
+    private static func exitWithUsage() -> Never {
+        let variants = Variant.allCases.map(\.rawValue).joined(separator: "|")
+        let backdrops = Backdrop.allCases.map(\.rawValue).joined(separator: "|")
+        let usage = "usage: Susurro --pill-demo \(variants) [--frames <folder> [--backdrop \(backdrops)]]\n"
+        FileHandle.standardError.write(Data(usage.utf8))
+        exit(64)
     }
 
     private init(variant: Variant) {
@@ -110,7 +125,7 @@ final class PillDemo: NSObject, NSApplicationDelegate {
         return CGRect(x: rowStart + CGFloat(index) * (width + gap), y: visible.minY + 48, width: width, height: 240)
     }
 
-    private static func openBackdrop(_ backdrop: Backdrop, in frame: CGRect) -> NSWindow {
+    static func openBackdrop(_ backdrop: Backdrop, in frame: CGRect) -> NSWindow {
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue - 1)
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
@@ -172,13 +187,14 @@ enum SyntheticSpeech {
     }
 }
 
-private protocol DemoPill: AnyObject {
+protocol DemoPill: AnyObject {
     var window: NSWindow { get }
     func enter(_ stage: PillDemo.Stage)
+    func hide()
     func update(level rms: Float)
 }
 
-private extension PillDemo.Variant {
+extension PillDemo.Variant {
     func makePill() -> any DemoPill {
         switch self {
         case .current: CurrentPill()
@@ -189,9 +205,9 @@ private extension PillDemo.Variant {
 }
 
 extension GlassPill: DemoPill {
-    fileprivate var window: NSWindow { panel }
+    var window: NSWindow { panel }
 
-    fileprivate func enter(_ stage: PillDemo.Stage) {
+    func enter(_ stage: PillDemo.Stage) {
         switch stage {
         case .hold: showHolding()
         case .handsFree: showHandsFree()
@@ -219,6 +235,10 @@ private final class CurrentPill: DemoPill {
         case .processing: overlay.showProcessing()
         case .error, .cancel: overlay.hide()
         }
+    }
+
+    func hide() {
+        overlay.hide()
     }
 
     func update(level rms: Float) {
