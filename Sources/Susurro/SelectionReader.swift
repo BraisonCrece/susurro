@@ -10,6 +10,8 @@ enum SelectionResult: Equatable {
 }
 
 enum SelectionReader {
+    private static let modifierMask: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
+
     static func validate(_ text: String?, maxCharacters: Int?) -> SelectionResult {
         guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .none
@@ -32,19 +34,28 @@ enum SelectionReader {
     }
 
     @MainActor
-    static func readViaClipboard(maxCharacters: Int?, timeout: TimeInterval = 0.15) async -> SelectionResult {
+    static func readViaClipboard(maxCharacters: Int?, timeout: TimeInterval = 0.2) async -> SelectionResult {
         if isFocusedSecureField() { return .forbidden }
         guard AXIsProcessTrusted() else { return .none }
         return await captureViaClipboard(on: .general, maxCharacters: maxCharacters,
-                                         timeout: timeout, triggerCopy: postCopy)
+                                         timeout: timeout,
+                                         modifiersHeld: { physicalModifiersHeld },
+                                         triggerCopy: postCopy)
     }
 
     @MainActor
     static func captureViaClipboard(on pasteboard: NSPasteboard,
                                     maxCharacters: Int?,
-                                    timeout: TimeInterval = 0.15,
+                                    timeout: TimeInterval = 0.2,
+                                    modifierWaitTimeout: TimeInterval = 0.35,
                                     pollInterval: TimeInterval = 0.01,
+                                    modifiersHeld: () -> Bool = { false },
                                     triggerCopy: () -> Void) async -> SelectionResult {
+        let modifierDeadline = Date().addingTimeInterval(modifierWaitTimeout)
+        while modifiersHeld(), Date() < modifierDeadline {
+            try? await Task.sleep(for: .milliseconds(Int(pollInterval * 1000)))
+        }
+
         let saved = pasteboard.snapshot
         let before = pasteboard.changeCount
         triggerCopy()
@@ -61,6 +72,10 @@ enum SelectionReader {
             pasteboard.restore(saved)
         }
         return validate(copied, maxCharacters: maxCharacters)
+    }
+
+    private static var physicalModifiersHeld: Bool {
+        !CGEventSource.flagsState(.hidSystemState).intersection(modifierMask).isEmpty
     }
 
     private static func focusedElement() -> AXUIElement? {
@@ -89,7 +104,7 @@ enum SelectionReader {
     }
 
     private static func postCopy() {
-        let source = CGEventSource(stateID: .privateState)
+        let source = CGEventSource(stateID: .combinedSessionState)
         let cKey: CGKeyCode = 0x08
         let location: CGEventTapLocation = .cgAnnotatedSessionEventTap
 

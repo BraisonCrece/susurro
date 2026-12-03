@@ -87,6 +87,37 @@ final class CommandModeTests: XCTestCase {
         XCTAssertEqual(pasteboard.string(forType: .string), "original clipboard")
     }
 
+    @MainActor
+    func testClipboardFallbackWaitsForPhysicalModifiersToClearBeforeCopying() async {
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.local.susurro.command.\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.setString("original clipboard", forType: .string)
+
+        var checks = 0
+        var copiedWithModifiersDown = false
+        let result = await SelectionReader.captureViaClipboard(
+            on: pasteboard,
+            maxCharacters: nil,
+            timeout: 0.1,
+            modifierWaitTimeout: 0.2,
+            pollInterval: 0.005,
+            modifiersHeld: {
+                checks += 1
+                return checks < 3
+            }
+        ) {
+            copiedWithModifiersDown = checks < 3
+            pasteboard.clearContents()
+            pasteboard.setString("copiado limpio", forType: .string)
+        }
+
+        XCTAssertFalse(copiedWithModifiersDown)
+        XCTAssertGreaterThanOrEqual(checks, 3)
+        XCTAssertEqual(result, .selected("copiado limpio"))
+        XCTAssertEqual(pasteboard.string(forType: .string), "original clipboard")
+    }
+
     // MARK: - Command prompt & output normalization
 
     func testCommandPromptWrapsSelectionAndInstructionAndIncludesVocabulary() {
