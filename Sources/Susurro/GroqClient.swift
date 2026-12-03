@@ -21,9 +21,16 @@ struct GroqClient {
     private let session = URLSession.shared
 
     struct Transcription {
+        struct Segment: Equatable {
+            let text: String
+            let noSpeechProbability: Double?
+            let averageLogProbability: Double?
+        }
+
         let text: String
         /// Language Whisper reports for the transcript, as an English name ("Spanish").
         let language: String?
+        let segments: [Segment]
     }
 
     func transcribe(fileURL: URL) async throws -> Transcription {
@@ -40,7 +47,8 @@ struct GroqClient {
         body.appendString("\r\n")
         appendField("model", config.transcriptionModel, to: &body, boundary: boundary)
         // verbose_json carries the detected language, which the refiner needs to normalize
-        // misdetections when several languages are configured.
+        // misdetections when several languages are configured, and the per-segment speech
+        // probabilities the hallucination guard reads.
         appendField("response_format", "verbose_json", to: &body, boundary: boundary)
         if config.languages.count == 1, let only = config.languages.first {
             appendField("language", only, to: &body, boundary: boundary)
@@ -60,10 +68,7 @@ struct GroqClient {
         body.appendString("--\(boundary)--\r\n")
         request.httpBody = body
 
-        let data = try await send(request)
-        guard let response = try? JSONDecoder().decode(TranscriptionResponse.self, from: data)
-        else { throw ClientError.badResponse }
-        return Transcription(text: response.text, language: response.language)
+        return try await Transcription(verboseJSON: send(request))
     }
 
     func cleanup(transcript: String, model: String, context: String?, technical: Bool,
@@ -93,8 +98,32 @@ struct GroqClient {
     // MARK: - Wire types
 
     private struct TranscriptionResponse: Decodable {
+        struct Segment: Decodable {
+            let text: String
+            let noSpeechProb: Double?
+            let avgLogprob: Double?
+
+            var transcriptionSegment: Transcription.Segment {
+                .init(text: text, noSpeechProbability: noSpeechProb, averageLogProbability: avgLogprob)
+            }
+        }
+
         let text: String
         let language: String?
+        let segments: [Segment]
+
+        private enum CodingKeys: CodingKey { case text, language, segments }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            text = try container.decode(String.self, forKey: .text)
+            language = try container.decodeIfPresent(String.self, forKey: .language)
+            segments = (try? container.decodeIfPresent([Segment].self, forKey: .segments)) ?? []
+        }
+
+        var transcription: Transcription {
+            Transcription(text: text, language: language, segments: segments.map(\.transcriptionSegment))
+        }
     }
 
     private struct ChatRequest: Encodable {
@@ -138,6 +167,16 @@ struct GroqClient {
         body.appendString("--\(boundary)\r\n")
         body.appendString("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n")
         body.appendString("\(value)\r\n")
+    }
+}
+
+extension GroqClient.Transcription {
+    init(verboseJSON data: Data) throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let response = try? decoder.decode(GroqClient.TranscriptionResponse.self, from: data)
+        else { throw GroqClient.ClientError.badResponse }
+        self = response.transcription
     }
 }
 

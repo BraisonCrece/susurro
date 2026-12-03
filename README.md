@@ -78,7 +78,10 @@ the audio never leaves your machine.
   in the config, sensible defaults included), dictated commands come out verbatim: "git
   commit guión guión amend" → `git commit --amend`.
 - **Silence never types.** Too-short, too-quiet or speech-free recordings are discarded
-  before reaching the API, so silence hallucinations ("You're welcome") are gone.
+  before reaching the API, and the silence around your words is trimmed off the rest.
+  When Whisper still invents a line, the segments it marks as silent are dropped, and so
+  are known sign-offs ("Thanks for watching", "Subtítulos realizados por la comunidad de
+  Amara.org") that stand alone at the start or end of a dictation.
 
 ## Configuration
 

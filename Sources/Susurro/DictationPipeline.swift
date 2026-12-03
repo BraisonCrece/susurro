@@ -35,10 +35,11 @@ struct DictationPipeline {
         } catch {
             return .failed(error)
         }
-        // Known mishearings get fixed deterministically before anything else looks at the
+        let screened = HallucinationGuard.screen(transcription)
+        logDroppedHallucinations(in: screened)
+        // Known mishearings get fixed deterministically before the refiner looks at the
         // transcript: the refiner sees the right spelling, and so does the raw fallback.
-        let raw = Corrections.apply(config.corrections,
-                                    to: transcription.text.trimmingCharacters(in: .whitespacesAndNewlines))
+        let raw = Corrections.apply(config.corrections, to: screened.text)
         guard !raw.isEmpty else { return .empty }
 
         // Refinement is an enhancement, never a gate: once Whisper heard the words, text
@@ -56,6 +57,12 @@ struct DictationPipeline {
                   error.localizedDescription)
             return await deliver(raw, after: context, refinerFailure: error)
         }
+    }
+
+    private func logDroppedHallucinations(in screened: ScreenedTranscript) {
+        guard screened.droppedAnything else { return }
+        NSLog("[Susurro] dropped hallucinated segments: %ld silent, %ld phantom phrases",
+              screened.droppedSilentSegments, screened.droppedPhantomSegments)
     }
 
     private func deliver(_ text: String, after context: String?,
