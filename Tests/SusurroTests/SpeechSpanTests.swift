@@ -4,12 +4,17 @@ import XCTest
 final class SpeechSpanTests: XCTestCase {
     func testTrimsTheSilenceAroundTheWordsKeepingTheMargins() {
         let take = Take.silence(2) + Take.speech(1) + Take.silence(2)
-        XCTAssertEqual(Take.span(of: take), .spoken(Take.samples(1.7)..<Take.samples(3.4)))
+        XCTAssertEqual(Take.span(of: take), Take.spoken(from: 1.7, to: 3.4))
+    }
+
+    func testTrimKeepsOnlyTheSpokenSamples() {
+        let take = Take.silence(1) + Take.speech(1) + Take.silence(1)
+        XCTAssertEqual(Take.kept(from: take), Take.silence(0.3) + Take.speech(1) + Take.silence(0.4))
     }
 
     func testPausesBetweenWordsAreKept() {
         let take = Take.silence(1) + Take.speech(0.5) + Take.silence(2) + Take.speech(0.5) + Take.silence(1)
-        XCTAssertEqual(Take.span(of: take), .spoken(Take.samples(0.7)..<Take.samples(4.4)))
+        XCTAssertEqual(Take.span(of: take), Take.spoken(from: 0.7, to: 4.4))
     }
 
     func testSpeechNearTheEdgesIsClampedToTheTake() {
@@ -19,49 +24,112 @@ final class SpeechSpanTests: XCTestCase {
 
     func testAnAllSpeechTakeIsKeptWhole() {
         let take = Take.speech(2)
-        let span = Take.span(of: take)
-        XCTAssertEqual(span, .spoken(0..<take.count))
-        XCTAssertEqual(Array(span.trim(take)), take)
-    }
-
-    func testAShortWordStillCountsAsSpeech() {
-        let take = Take.silence(1) + Take.speech(0.06) + Take.silence(1)
-        XCTAssertEqual(Take.span(of: take), .spoken(Take.samples(0.7)..<Take.samples(1.46)))
+        XCTAssertEqual(Take.span(of: take), .spoken(0..<take.count))
+        XCTAssertEqual(Take.kept(from: take), take)
     }
 
     func testATakeWithoutSpeechIsSilentAndKeptWhole() {
-        let take = Take.silence(1) + Take.roomNoise(1)
+        let take = Take.silence(1) + Take.hum(1)
         XCTAssertEqual(Take.span(of: take), .silent)
-        XCTAssertEqual(Array(SpeechSpan.silent.trim(take)), take)
+        XCTAssertEqual(Take.kept(from: take), take)
     }
 
     func testAnEmptyTakeIsSilent() {
         XCTAssertEqual(Take.span(of: []), .silent)
     }
 
-    func testAClickShorterThanAFrameIsNotSpeech() {
-        let take = Take.silence(1.015) + Take.click(0.01) + Take.silence(1)
-        XCTAssertEqual(Take.span(of: take), .silent)
+    func testSpeechStartingMidFrameKeepsAtLeastItsMargins() {
+        let take = Take.silence(1.005) + Take.speech(1) + Take.silence(2)
+        XCTAssertEqual(Take.span(of: take), Take.spoken(from: 0.7, to: 2.41))
+    }
+
+    func testSpeechMustRiseAboveTheSpeechThreshold() {
+        let justUnder = Take.silence(1) + Take.steady(1, rms: 0.00599) + Take.silence(1)
+        let justOver = Take.silence(1) + Take.steady(1, rms: 0.00601) + Take.silence(1)
+        XCTAssertEqual(Take.span(of: justUnder), .silent)
+        XCTAssertEqual(Take.span(of: justOver), Take.spoken(from: 0.7, to: 2.4))
+    }
+
+    func testAShortWordStillCountsAsSpeech() {
+        let take = Take.silence(1) + Take.speech(0.06) + Take.silence(1)
+        XCTAssertEqual(Take.span(of: take), Take.spoken(from: 0.7, to: 1.46))
+    }
+
+    func testSixtyMillisecondsOfSoundAlwaysCountAsSpeech() {
+        for delay in Take.alignments {
+            let take = Take.silence(1 + delay) + Take.speech(0.06) + Take.silence(1)
+            XCTAssertNotEqual(Take.span(of: take), .silent, "starting \(delay) s late")
+        }
+    }
+
+    func testFortyMillisecondsOfSoundAreNeverSpeech() {
+        for delay in Take.alignments {
+            let take = Take.silence(1 + delay) + Take.speech(0.04) + Take.silence(1)
+            XCTAssertEqual(Take.span(of: take), .silent, "starting \(delay) s late")
+        }
+    }
+
+    func testAKeyClickAloneIsNotSpeech() {
+        for click in Take.keyClicks {
+            let take = Take.silence(1 + click.delay) + Take.keyClick(click.duration) + Take.silence(1)
+            XCTAssertEqual(Take.span(of: take), .silent, "\(click)")
+        }
     }
 
     func testAClosingKeyClickDoesNotHoldBackTheTrim() {
-        let take = Take.speech(1) + Take.silence(3) + Take.click(0.01) + Take.silence(0.2)
-        XCTAssertEqual(Take.span(of: take), .spoken(0..<Take.samples(1.4)))
+        for click in Take.keyClicks {
+            let take = Take.speech(1) + Take.silence(3 + click.delay) + Take.keyClick(click.duration) + Take.silence(0.2)
+            XCTAssertEqual(Take.span(of: take), Take.spoken(from: 0, to: 1.4), "\(click)")
+        }
     }
 
-    func testTrimKeepsOnlyTheSpokenSamples() {
-        let take = Take.silence(1) + Take.speech(1) + Take.silence(1)
-        let trimmed = Take.span(of: take).trim(take)
-        XCTAssertEqual(trimmed.startIndex, Take.samples(0.7))
-        XCTAssertEqual(trimmed.count, Take.samples(1.7))
+    func testASoftWordBeforeTheSpeechIsKept() {
+        let take = Take.silence(1) + Take.softWord(0.8) + Take.silence(0.1) + Take.speech(1) + Take.silence(2)
+        XCTAssertEqual(Take.span(of: take), Take.spoken(from: 0.7, to: 3.3))
+    }
+
+    func testASoftLastWordAfterTheSpeechIsKept() {
+        let take = Take.silence(1) + Take.speech(1) + Take.silence(0.2) + Take.softWord(0.6) + Take.silence(2)
+        XCTAssertEqual(Take.span(of: take), Take.spoken(from: 0.7, to: 3.2))
+    }
+
+    func testSoundNextToSpeechIsKeptDownToTheSoftSpeechFloor() {
+        let justOver = Take.silence(1) + Take.speech(1) + Take.steady(0.5, rms: 0.00201) + Take.silence(2)
+        let justUnder = Take.silence(1) + Take.speech(1) + Take.steady(0.5, rms: 0.00199) + Take.silence(2)
+        XCTAssertEqual(Take.span(of: justOver), Take.spoken(from: 0.7, to: 2.9))
+        XCTAssertEqual(Take.span(of: justUnder), Take.spoken(from: 0.7, to: 2.4))
+    }
+
+    func testSoftSoundBelongsToTheSpeechAcrossPausesOfUpToHalfASecond() {
+        let afterAPause = Take.silence(1) + Take.speech(1) + Take.silence(0.5) + Take.softWord(0.3) + Take.silence(2)
+        let afterASilence = Take.silence(1) + Take.speech(1) + Take.silence(0.6) + Take.softWord(0.3) + Take.silence(2)
+        XCTAssertEqual(Take.span(of: afterAPause), Take.spoken(from: 0.7, to: 3.2))
+        XCTAssertEqual(Take.span(of: afterASilence), Take.spoken(from: 0.7, to: 2.4))
+    }
+
+    func testASteadyHumDoesNotHoldBackTheTrim() {
+        let take = Take.hum(1) + Take.speech(1) + Take.hum(3)
+        XCTAssertEqual(Take.span(of: take), Take.spoken(from: 0.7, to: 2.4))
     }
 }
 
 private enum Take {
     static let sampleRate = 16_000.0
+    static let alignments = Array(stride(from: 0.0, to: 0.02, by: 0.001))
+    static let keyClicks = [0.02, 0.03, 0.04].flatMap { duration in
+        alignments.map { delay in (duration: duration, delay: delay) }
+    }
 
     static func span(of take: [Int16]) -> SpeechSpan {
         SpeechSpan(in: take, sampleRate: sampleRate)
+    }
+
+    static func kept(from take: [Int16]) -> [Int16] {
+        Array(span(of: take).trim(take))
+    }
+
+    static func spoken(from start: TimeInterval, to end: TimeInterval) -> SpeechSpan {
+        .spoken(samples(start)..<samples(end))
     }
 
     static func samples(_ seconds: Double) -> Int {
@@ -73,21 +141,34 @@ private enum Take {
     }
 
     static func speech(_ seconds: Double) -> [Int16] {
-        tone(seconds, level: 0.1)
+        tone(seconds, hertz: 220, rms: 0.07)
     }
 
-    static func roomNoise(_ seconds: Double) -> [Int16] {
-        tone(seconds, level: 0.005)
+    static func softWord(_ seconds: Double) -> [Int16] {
+        tone(seconds, hertz: 220, rms: 0.0032)
     }
 
-    static func click(_ seconds: Double) -> [Int16] {
-        Array(repeating: Int16.max / 2, count: samples(seconds))
+    static func hum(_ seconds: Double) -> [Int16] {
+        tone(seconds, hertz: 100, rms: 0.0025)
     }
 
-    private static func tone(_ seconds: Double, level: Double) -> [Int16] {
+    static func steady(_ seconds: Double, rms: Double) -> [Int16] {
+        let amplitude = Int16((rms * 32768).rounded())
+        return (0..<samples(seconds)).map { $0.isMultiple(of: 2) ? amplitude : -amplitude }
+    }
+
+    static func keyClick(_ seconds: Double) -> [Int16] {
         (0..<samples(seconds)).map { index in
-            let phase = 2 * Double.pi * 220 * Double(index) / sampleRate
-            return Int16(sin(phase) * level * Double(Int16.max))
+            let time = Double(index) / sampleRate
+            let fading = 0.8 * exp(-5 * time / seconds)
+            return Int16((sin(2 * .pi * 3000 * time) * fading * 32768).rounded())
+        }
+    }
+
+    private static func tone(_ seconds: Double, hertz: Double, rms: Double) -> [Int16] {
+        (0..<samples(seconds)).map { index in
+            let phase = 2 * Double.pi * hertz * Double(index) / sampleRate
+            return Int16((sin(phase) * rms * 2.squareRoot() * 32768).rounded())
         }
     }
 }

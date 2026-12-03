@@ -25,16 +25,22 @@ enum SpeechSpan: Equatable {
     /// Nothing to trim around: the take stays whole and the speech gate decides its fate.
     case silent
 
-    private static let frameDuration: TimeInterval = 0.02
+    private static let frameDuration: TimeInterval = 0.01
     /// Shorter bursts are transients (a key click, a tap on the desk), not words.
     private static let minimumSpeechDuration: TimeInterval = 0.06
-    /// Soft onsets and trailing consonants sit below the speech threshold; the margins keep them.
+    /// Words fade in and out below the speech threshold; softer sound next to speech still belongs to it.
+    private static let softSpeechFloor: Float = 0.002
+    private static let softSpeechHeadroom: Float = 2
+    private static let roomNoisePercentile = 10
+    private static let longestPauseWithinSpeech: TimeInterval = 0.5
+    /// What fades below soft speech (a breath, a trailing consonant) is kept by the margins.
     private static let leadMargin: TimeInterval = 0.3
     private static let tailMargin: TimeInterval = 0.4
 
     init(in take: [Int16], sampleRate: Double) {
-        let words = Self.sustainedSpeech(in: take, sampleRate: sampleRate)
-        guard let first = words.first, let last = words.last else {
+        let frames = Self.frames(of: take, sampleRate: sampleRate)
+        let phrases = Self.spokenPhrases(in: frames, sampleRate: sampleRate)
+        guard let first = phrases.first, let last = phrases.last else {
             self = .silent
             return
         }
@@ -50,26 +56,60 @@ enum SpeechSpan: Equatable {
         }
     }
 
-    private static func sustainedSpeech(in take: [Int16], sampleRate: Double) -> [Range<Int>] {
-        let frameLength = frameDuration.samples(at: sampleRate)
+    private static func spokenPhrases(in frames: [Frame], sampleRate: Double) -> [Range<Int>] {
+        let speech = sustainedSpeech(in: frames, sampleRate: sampleRate)
+        return phrases(in: frames, sampleRate: sampleRate).filter { phrase in
+            speech.contains { phrase.overlaps($0) }
+        }
+    }
+
+    private static func sustainedSpeech(in frames: [Frame], sampleRate: Double) -> [Range<Int>] {
         let minimumLength = minimumSpeechDuration.samples(at: sampleRate)
-        return loudStretches(in: take, frameLength: frameLength).filter { $0.count >= minimumLength }
+        return stretches(of: frames, louderThan: Loudness.speechThreshold).filter { $0.count >= minimumLength }
     }
 
-    private static func loudStretches(in take: [Int16], frameLength: Int) -> [Range<Int>] {
-        frames(of: take, length: frameLength)
-            .filter { Loudness.isSpeech(Loudness.rms(of: take[$0])) }
-            .reduce(into: []) { stretches, frame in stretches.joinOrAppend(frame) }
+    private static func phrases(in frames: [Frame], sampleRate: Double) -> [Range<Int>] {
+        let longestPause = longestPauseWithinSpeech.samples(at: sampleRate)
+        return stretches(of: frames, louderThan: softSpeechThreshold(in: frames), bridging: longestPause)
     }
 
-    private static func frames(of take: [Int16], length: Int) -> [Range<Int>] {
-        stride(from: 0, to: take.count, by: length).map { $0..<min($0 + length, take.count) }
+    private static func softSpeechThreshold(in frames: [Frame]) -> Float {
+        let clearOfRoomNoise = roomNoise(in: frames) * softSpeechHeadroom
+        return min(max(softSpeechFloor, clearOfRoomNoise), Loudness.speechThreshold)
+    }
+
+    private static func roomNoise(in frames: [Frame]) -> Float {
+        let levels = frames.map(\.level).sorted()
+        return levels.dropFirst(levels.count * roomNoisePercentile / 100).first ?? 0
+    }
+
+    private static func stretches(of frames: [Frame], louderThan threshold: Float, bridging pause: Int = 0) -> [Range<Int>] {
+        frames.filter { $0.level > threshold }
+            .map(\.samples)
+            .reduce(into: []) { stretches, frame in stretches.join(frame, bridging: pause) }
+    }
+
+    private static func frames(of take: [Int16], sampleRate: Double) -> [Frame] {
+        let length = frameDuration.samples(at: sampleRate)
+        return stride(from: 0, to: take.count, by: length).map { start in
+            Frame(start..<min(start + length, take.count), of: take)
+        }
+    }
+
+    private struct Frame {
+        let samples: Range<Int>
+        let level: Float
+
+        init(_ samples: Range<Int>, of take: [Int16]) {
+            self.samples = samples
+            level = Loudness.rms(of: take[samples])
+        }
     }
 }
 
 private extension Array where Element == Range<Int> {
-    mutating func joinOrAppend(_ frame: Range<Int>) {
-        if let last, last.upperBound == frame.lowerBound {
+    mutating func join(_ frame: Range<Int>, bridging pause: Int) {
+        if let last, frame.lowerBound - last.upperBound <= pause {
             self[endIndex - 1] = last.lowerBound..<frame.upperBound
         } else {
             append(frame)
