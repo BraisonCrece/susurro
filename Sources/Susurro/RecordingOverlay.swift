@@ -1,10 +1,9 @@
 import AppKit
 import os
 
-enum OverlayMode { case recording, processing }
-
 private struct PanelVisibility: CustomStringConvertible {
-    let alpha: CGFloat
+    let windowAlpha: CGFloat
+    let contentOpacity: Float
     let isOrderedIn: Bool
     let isOnActiveSpace: Bool
     let isUnoccluded: Bool
@@ -13,7 +12,8 @@ private struct PanelVisibility: CustomStringConvertible {
     let activationPolicy: NSApplication.ActivationPolicy
 
     init(of panel: NSPanel) {
-        alpha = panel.alphaValue
+        windowAlpha = panel.alphaValue
+        contentOpacity = panel.contentView?.layer?.opacity ?? 0
         isOrderedIn = panel.isVisible
         isOnActiveSpace = panel.isOnActiveSpace
         isUnoccluded = panel.occlusionState.contains(.visible)
@@ -23,7 +23,11 @@ private struct PanelVisibility: CustomStringConvertible {
     }
 
     var isEffective: Bool {
-        alpha > 0.99 && isOrderedIn && isOnActiveSpace && isUnoccluded && isOnAScreen
+        isFullyOpaque && isOrderedIn && isOnActiveSpace && isUnoccluded && isOnAScreen
+    }
+
+    private var isFullyOpaque: Bool {
+        windowAlpha > 0.99 && contentOpacity > 0.99
     }
 
     private var isOnAScreen: Bool {
@@ -31,9 +35,9 @@ private struct PanelVisibility: CustomStringConvertible {
     }
 
     var description: String {
-        "alpha=\(alpha) orderedIn=\(isOrderedIn) activeSpace=\(isOnActiveSpace) "
-            + "unoccluded=\(isUnoccluded) frame=\(frame) screens=\(screenFrames) "
-            + "policy=\(activationPolicy.rawValue)"
+        "windowAlpha=\(windowAlpha) contentOpacity=\(contentOpacity) orderedIn=\(isOrderedIn) "
+            + "activeSpace=\(isOnActiveSpace) unoccluded=\(isUnoccluded) frame=\(frame) "
+            + "screens=\(screenFrames) policy=\(activationPolicy.rawValue)"
     }
 }
 
@@ -47,14 +51,14 @@ final class RecordingOverlay {
     }
 
     private let panel: Panel
+    private let content: NSVisualEffectView
     private let waveform: WaveformView
     private let dot: NSView
     private var timer: Timer?
     private var targetLevel: CGFloat = 0
     private var smoothedLevel: CGFloat = 0
     private var pulse: CGFloat = 0
-    private var mode: OverlayMode = .recording
-    private var generation = 0
+    private var presence = PillPresence()
     private var environmentObservers: [NSObjectProtocol] = []
     private static let log = Logger(subsystem: "com.local.susurro", category: "overlay")
 
@@ -71,21 +75,22 @@ final class RecordingOverlay {
         panel.level = .screenSaver
         panel.backgroundColor = .clear
         panel.isOpaque = false
-        panel.hasShadow = true
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        panel.alphaValue = 0
+        // Never animated: a dropped window fade would leave the pill ordered in but invisible.
+        panel.alphaValue = 1
 
-        let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
-        effect.material = .hudWindow
-        effect.blendingMode = .behindWindow
-        effect.state = .active
-        effect.wantsLayer = true
-        effect.layer?.cornerRadius = size.height / 2
-        effect.layer?.masksToBounds = true
-        effect.autoresizingMask = [.width, .height]
+        content = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
+        content.material = .hudWindow
+        content.blendingMode = .behindWindow
+        content.state = .active
+        content.wantsLayer = true
+        content.layer?.cornerRadius = size.height / 2
+        content.layer?.masksToBounds = true
+        content.layer?.opacity = 0
+        content.autoresizingMask = [.width, .height]
 
         dot = NSView(frame: NSRect(x: 18, y: size.height / 2 - 5, width: 10, height: 10))
         dot.wantsLayer = true
@@ -95,25 +100,24 @@ final class RecordingOverlay {
         waveform = WaveformView(frame: NSRect(x: 38, y: 0, width: size.width - 54, height: size.height))
         waveform.autoresizingMask = [.width, .height]
 
-        effect.addSubview(dot)
-        effect.addSubview(waveform)
-        panel.contentView = effect
-        logDisplayEnvironmentChanges()
+        content.addSubview(dot)
+        content.addSubview(waveform)
+        panel.contentView = content
+        followDisplayEnvironment()
     }
 
     func showRecording() {
-        mode = .recording
         waveform.mode = .recording
         targetLevel = 0
         smoothedLevel = 0
         dot.layer?.backgroundColor = NSColor.systemRed.cgColor
-        present()
+        send(.show(.recording))
     }
 
     func showProcessing() {
-        mode = .processing
         waveform.mode = .processing
         dot.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.6).cgColor
+        send(.show(.processing))
     }
 
     func update(level rms: Float) {
@@ -129,57 +133,80 @@ final class RecordingOverlay {
     }
 
     func hide() {
-        generation += 1
-        let token = generation
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.18
-            panel.animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
-            // A new recording may have presented the panel while the fade-out ran;
-            // only the latest transition gets to tear it down.
-            guard let self, self.generation == token else { return }
-            self.panel.orderOut(nil)
-            self.stopTimer()
-        })
+        send(.hide)
+    }
+
+    private func send(_ event: PillPresence.Event) {
+        switch presence.handle(event) {
+        case .present: present()
+        case .fadeOut(let token): fadeOut(token: token)
+        case .orderOut: orderOut()
+        case .nothing: break
+        }
     }
 
     private func present() {
-        generation += 1
         positionPanel()
-        if !panel.isVisible { panel.alphaValue = 0 }
+        panel.hasShadow = true
         panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.15
-            panel.animator().alphaValue = 1
-        }
+        fadeContent(to: 1, over: 0.15) { [weak self] in self?.panel.invalidateShadow() }
         startTimer()
         auditVisibility()
     }
 
+    private func fadeOut(token: Int) {
+        panel.hasShadow = false
+        fadeContent(to: 0, over: 0.18) { [weak self] in self?.send(.hideFinished(token: token)) }
+    }
+
+    private func orderOut() {
+        panel.orderOut(nil)
+        stopTimer()
+    }
+
+    private func fadeContent(to opacity: Float, over duration: CFTimeInterval,
+                             then completion: @escaping () -> Void) {
+        guard let layer = content.layer else { return completion() }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = (layer.presentation() ?? layer).opacity
+        fade.toValue = opacity
+        fade.duration = duration
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock(completion)
+        layer.opacity = opacity
+        layer.add(fade, forKey: "fade")
+        CATransaction.commit()
+    }
+
     private func auditVisibility() {
-        let token = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            guard let self, self.generation == token else { return }
+            guard let self, self.presence.isShown else { return }
             let visibility = PanelVisibility(of: self.panel)
             guard !visibility.isEffective else { return }
             Self.log.error("pill presented but not visible: \(visibility.description, privacy: .public)")
         }
     }
 
-    private func logDisplayEnvironmentChanges() {
+    private func followDisplayEnvironment() {
         let workspace = NSWorkspace.shared.notificationCenter
         let names = [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
                      NSWorkspace.activeSpaceDidChangeNotification]
         environmentObservers = names.map { name in
-            workspace.addObserver(forName: name, object: nil, queue: .main) { note in
-                Self.log.notice("display environment: \(note.name.rawValue, privacy: .public)")
+            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                self?.displayEnvironmentChanged(note.name.rawValue)
             }
         }
         environmentObservers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-        ) { _ in
-            Self.log.notice("display environment: screens \(NSScreen.screens.map(\.frame), privacy: .public)")
+        ) { [weak self] _ in
+            self?.displayEnvironmentChanged("screens \(NSScreen.screens.map(\.frame))")
         })
+    }
+
+    private func displayEnvironmentChanged(_ change: String) {
+        Self.log.notice("display environment: \(change, privacy: .public)")
+        send(.displayEnvironmentChanged)
     }
 
     private func positionPanel() {
@@ -210,14 +237,14 @@ final class RecordingOverlay {
 
     private func step() {
         smoothedLevel += (targetLevel - smoothedLevel) * 0.35
-        if mode == .processing {
+        if waveform.mode == .processing {
             smoothedLevel += (0.45 - smoothedLevel) * 0.10
         }
         waveform.level = smoothedLevel
         waveform.advance()
 
         pulse += 0.12
-        let alpha: CGFloat = mode == .recording ? (0.55 + 0.45 * (sin(pulse) + 1) / 2) : 0.6
+        let alpha: CGFloat = waveform.mode == .recording ? (0.55 + 0.45 * (sin(pulse) + 1) / 2) : 0.6
         dot.layer?.opacity = Float(alpha)
     }
 }
