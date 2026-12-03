@@ -6,15 +6,25 @@ enum PillState: Equatable {
     case handsFree
     case processing
     case failed(String)
+
+    var isListening: Bool { self == .holding || self == .handsFree }
+
+    var isFailure: Bool {
+        if case .failed = self { true } else { false }
+    }
 }
 
 final class GlassPill {
+    private static let orderOutDeadline: TimeInterval = 1
     let panel = GlassPillPanel()
     private let display = PillDisplay()
     private let level = PillLevel()
+    private let motion: PillMotionPreference
     private var request = 0
+    private var awaited: PillState?
 
-    init(rhythm: PillRhythm = .live) {
+    init(rhythm: PillRhythm = .live, motion: PillMotionPreference = .system) {
+        self.motion = motion
         let host = NSHostingView(rootView: GlassPillView(display: display, level: level, rhythm: rhythm))
         host.sizingOptions = []
         panel.contentView = host
@@ -33,41 +43,70 @@ final class GlassPill {
     }
 
     func hide() {
-        request += 1
-        depart(with: PillMotion.disappearing, for: request)
+        awaited = nil
+        perform(choreography.hide(display.scene))
     }
 
     func cancel() {
-        request += 1
-        let cancelling = request
+        awaited = nil
         level.silence()
-        withAnimation(PillMotion.flattening) { display.isFlattened = true }
-        after(PillMotion.flatteningTime) { pill in pill.depart(with: PillMotion.cancelling, for: cancelling) }
+        perform(choreography.cancel(display.scene))
     }
 
     private func show(_ state: PillState) {
-        request += 1
+        guard !isDissolving else { return awaited = state }
+        present(state)
+    }
+
+    private func present(_ state: PillState) {
+        display.scale = panel.backingScaleFactor
+        display.reducesMotion = motion.reducesMotion
         panel.orderFrontRegardless()
-        withAnimation(PillMotion.between(display.state, state)) {
-            display.isFlattened = false
-            display.state = state
+        perform(choreography.show(state, over: display.scene))
+    }
+
+    private var choreography: PillChoreography {
+        PillChoreography(reducesMotion: display.reducesMotion)
+    }
+
+    private func perform(_ beats: [PillBeat]) {
+        guard !beats.isEmpty else { return }
+        request += 1
+        let request = request
+        for beat in beats {
+            guard beat.delay > 0 else { play(beat, for: request); continue }
+            after(beat.delay) { pill in pill.play(beat, for: request) }
         }
     }
 
-    private func depart(with animation: Animation, for request: Int) {
+    private func play(_ beat: PillBeat, for request: Int) {
         guard request == self.request else { return }
-        withAnimation(animation, completionCriteria: .removed) {
-            display.state = nil
+        guard let scene = beat.scene else { return dissolve(with: beat.curve, for: request) }
+        if scene.state == .processing, display.scene?.state != .processing {
+            display.waveStart = .now + beat.curve.duration
+        }
+        withAnimation(beat.curve.animation) { display.scene = scene }
+    }
+
+    private var isDissolving: Bool {
+        display.scene == nil && panel.isVisible
+    }
+
+    private func dissolve(with curve: PillCurve, for request: Int) {
+        withAnimation(curve.animation, completionCriteria: .removed) {
+            display.scene = nil
         } completion: { [weak self] in
-            self?.orderOut(for: request)
+            self?.dissolved(for: request)
         }
-        after(PillMotion.orderOutDeadline) { pill in pill.orderOut(for: request) }
+        after(Self.orderOutDeadline) { pill in pill.dissolved(for: request) }
     }
 
-    private func orderOut(for request: Int) {
-        guard request == self.request else { return }
-        panel.orderOut(nil)
+    private func dissolved(for request: Int) {
+        guard request == self.request, isDissolving else { return }
         level.reset()
+        guard let state = awaited else { return panel.orderOut(nil) }
+        awaited = nil
+        present(state)
     }
 
     private func after(_ delay: TimeInterval, _ work: @escaping (GlassPill) -> Void) {
@@ -98,8 +137,10 @@ final class GlassPillPanel: NSPanel {
 
 @Observable
 final class PillDisplay {
-    var state: PillState?
-    var isFlattened = false
+    var scene: PillScene?
+    var scale: CGFloat = 2
+    var reducesMotion = false
+    var waveStart = Date.distantFuture
 }
 
 final class PillLevel {
@@ -161,9 +202,9 @@ struct PillRhythm {
         isFrozen ? Self.restingShape[bar] : 0.75 + 0.25 * sin(seconds(of: date) * 6 + Double(bar) * 0.7)
     }
 
-    func lift(ofDot dot: Int, at date: Date) -> CGFloat {
-        let delayed = seconds(of: date) - Double(dot) * Self.waveDelay
-        return isFrozen ? 0 : max(0, sin(2 * .pi * delayed / Self.wavePeriod))
+    func lift(ofDot dot: Int, at date: Date, since start: Date) -> CGFloat {
+        let delayed = date.timeIntervalSince(start) - Double(dot) * Self.waveDelay
+        return isFrozen || delayed < 0 ? 0 : max(0, sin(2 * .pi * delayed / Self.wavePeriod))
     }
 
     private func seconds(of date: Date) -> TimeInterval {
@@ -171,26 +212,12 @@ struct PillRhythm {
     }
 }
 
-private enum PillMotion {
-    static let flatteningTime: TimeInterval = 0.12
-    static let orderOutDeadline: TimeInterval = 1
-
-    static var flattening: Animation { .easeOut(duration: flatteningTime) }
-
-    static var disappearing: Animation { reduced ?? .spring(duration: 0.30, bounce: 0) }
-
-    static var cancelling: Animation { reduced ?? .spring(duration: 0.22, bounce: 0) }
-
-    static func between(_ old: PillState?, _ new: PillState) -> Animation {
-        if let reduced { return reduced }
-        switch (old, new) {
-        case (nil, _): return .spring(duration: 0.35, bounce: 0)
-        case (.holding?, .handsFree), (.handsFree?, .holding): return .spring(duration: 0.35, bounce: 0.15)
-        default: return .spring(duration: 0.4, bounce: 0)
+extension PillCurve {
+    var animation: Animation {
+        switch self {
+        case .spring(let duration, let bounce): .spring(duration: duration, bounce: bounce)
+        case .easeOut(let duration): .easeOut(duration: duration)
+        case .easeInOut(let duration): .easeInOut(duration: duration)
         }
-    }
-
-    private static var reduced: Animation? {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .easeInOut(duration: 0.15) : nil
     }
 }

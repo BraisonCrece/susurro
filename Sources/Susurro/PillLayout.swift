@@ -11,11 +11,63 @@ struct PillGeometry: Equatable {
     var group: CGRect { drop.map(voice.union) ?? voice }
 }
 
-enum PillLayout {
+struct PillScene: Equatable {
+    enum Stage: Equatable {
+        case budding, forming, shown, leaving
+    }
+
+    var state: PillState
+    var stage: Stage = .shown
+    var isFlattened = false
+
+    var showsDropInk: Bool { stage == .forming || stage == .shown }
+    var showsVoiceInk: Bool { stage == .shown }
+
+    var leaving: PillScene {
+        PillScene(state: state, stage: .leaving, isFlattened: isFlattened)
+    }
+
+    var flattened: PillScene {
+        PillScene(state: state, stage: stage, isFlattened: true)
+    }
+}
+
+struct PillInk: Equatable {
+    var frame: CGRect
+    var opacity: Double
+}
+
+struct PillMark: Equatable {
+    var frame: CGRect
+    var opacity: Double
+    var hearing: CGFloat
+    var wave: CGFloat
+}
+
+struct PillFailure: Equatable {
+    var reason: String
+    var warning: PillInk
+    var text: PillInk
+    var textSize: CGSize
+}
+
+struct PillPose: Equatable {
+    var drop: CGRect
+    var voice: CGRect
+    var recordingDot: PillInk
+    var lock: PillInk
+    var marks: [PillMark]
+    var failure: PillFailure?
+}
+
+struct PillLayout {
     static let panel = CGRect(x: 0, y: 0, width: 320, height: 96)
     static let dropGap: CGFloat = 3
     static let barCount = 5
     static let dotCount = 3
+    static let waveHeight: CGFloat = 2
+    static let lockSize = CGSize(width: 12, height: 14)
+    static let warningSize = CGSize(width: 18, height: 16)
 
     private static let thickness: CGFloat = 32
     private static let widest: CGFloat = 300
@@ -28,69 +80,194 @@ enum PillLayout {
     private static let dot = CGSize(width: 5, height: 5)
     private static let dotGap: CGFloat = 5
     private static let recordingDot = CGSize(width: 8, height: 8)
-    private static let lock = CGSize(width: 12, height: 14)
-    private static let warning = CGSize(width: 18, height: 16)
     private static let warningGap: CGFloat = 6
     private static let reasonHeight: CGFloat = 16
+    private static let unlitInkScale: CGFloat = 0.85
+    private static let unlitSignScale: CGFloat = 0.5
+    private static let voiceSeed: CGFloat = 8
+
+    let scale: CGFloat
+    private let measure: (String) -> CGFloat
+
+    init(scale: CGFloat, measuring measure: @escaping (String) -> CGFloat = { _ in 0 }) {
+        self.scale = scale
+        self.measure = measure
+    }
 
     static var flatBarHeight: CGFloat { bar.width }
+
+    static var tallestBar: CGFloat { bar.height }
 
     static func barHeight(loudness: CGFloat, sway: CGFloat) -> CGFloat {
         quietBarHeight + (bar.height - quietBarHeight) * loudness * sway
     }
 
-    static func geometry(of state: PillState, measuring reasonWidth: (String) -> CGFloat) -> PillGeometry {
+    static func dot(ofMark mark: Int) -> Int {
+        min(max(mark - 1, 0), dotCount - 1)
+    }
+
+    func geometry(of state: PillState) -> PillGeometry {
         switch state {
-        case .holding: listening(showing: recordingDot)
-        case .handsFree: listening(showing: lock)
+        case .holding: listening(showing: Self.recordingDot)
+        case .handsFree: listening(showing: Self.lockSize)
         case .processing: processing
-        case .failed(let reason): failure(reasonWidth: evenWidth(reasonWidth(reason)))
+        case .failed(let reason): failure(reasonWidth: evenWidth(measure(reason)))
         }
     }
 
-    private static func listening(showing sign: CGSize) -> PillGeometry {
-        let glass = row(of: [square(thickness), CGSize(width: listeningVoiceWidth, height: thickness)], gap: dropGap, in: panel)
-        let (drop, voice) = (glass[0], glass[1])
-        return PillGeometry(drop: drop, voice: voice, sign: centered(sign, in: drop),
-                            bars: row(of: Array(repeating: bar, count: barCount), gap: barGap, in: voice))
+    private func listening(showing sign: CGSize) -> PillGeometry {
+        let (drop, voice) = listeningGlass
+        return PillGeometry(drop: drop, voice: voice, sign: centered(sign, in: drop), bars: bars(in: voice))
     }
 
-    private static var processing: PillGeometry {
-        let voice = capsule(width: processingVoiceWidth)
-        return PillGeometry(voice: voice, dots: row(of: Array(repeating: dot, count: dotCount), gap: dotGap, in: voice))
+    private var processing: PillGeometry {
+        let voice = capsule(width: Self.processingVoiceWidth)
+        return PillGeometry(voice: voice, dots: dots(in: voice))
     }
 
-    private static func failure(reasonWidth: CGFloat) -> PillGeometry {
-        let chrome = 2 * inset + warning.width + warningGap
-        let voice = capsule(width: min(widest, chrome + reasonWidth))
-        let reason = CGSize(width: voice.width - chrome, height: reasonHeight)
-        let content = row(of: [warning, reason], gap: warningGap, in: voice)
+    private func failure(reasonWidth: CGFloat) -> PillGeometry {
+        let chrome = 2 * Self.inset + Self.warningSize.width + Self.warningGap
+        let voice = capsule(width: min(Self.widest, chrome + reasonWidth))
+        let reason = CGSize(width: voice.width - chrome, height: Self.reasonHeight)
+        let content = row(of: [Self.warningSize, reason], gap: Self.warningGap, in: voice)
         return PillGeometry(voice: voice, sign: content[0], reason: content[1])
     }
 
-    private static func capsule(width: CGFloat) -> CGRect {
-        centered(CGSize(width: width, height: thickness), in: panel)
+    private var listeningGlass: (drop: CGRect, voice: CGRect) {
+        let voice = CGSize(width: Self.listeningVoiceWidth, height: Self.thickness)
+        let glass = row(of: [square(Self.thickness), voice], gap: Self.dropGap, in: Self.panel)
+        return (glass[0], glass[1])
     }
 
-    private static func centered(_ size: CGSize, in frame: CGRect) -> CGRect {
+    private func bars(in voice: CGRect) -> [CGRect] {
+        row(of: Array(repeating: Self.bar, count: Self.barCount), gap: Self.barGap, in: voice)
+    }
+
+    private func dots(in voice: CGRect) -> [CGRect] {
+        row(of: Array(repeating: Self.dot, count: Self.dotCount), gap: Self.dotGap, in: voice)
+    }
+
+    private func capsule(width: CGFloat) -> CGRect {
+        centered(CGSize(width: width, height: Self.thickness), in: Self.panel)
+    }
+
+    private func centered(_ size: CGSize, in frame: CGRect) -> CGRect {
         row(of: [size], in: frame)[0]
     }
 
-    private static func row(of sizes: [CGSize], gap: CGFloat = 0, in frame: CGRect) -> [CGRect] {
+    private func row(of sizes: [CGSize], gap: CGFloat = 0, in frame: CGRect) -> [CGRect] {
         let length = sizes.map(\.width).reduce(0, +) + gap * CGFloat(sizes.count - 1)
-        var left = (frame.midX - length / 2).rounded(.down)
+        var left = onPixelGrid(frame.midX - length / 2)
         return sizes.map { size in
-            let slot = CGRect(origin: CGPoint(x: left, y: (frame.midY - size.height / 2).rounded(.down)), size: size)
+            let slot = CGRect(origin: CGPoint(x: left, y: onPixelGrid(frame.midY - size.height / 2)), size: size)
             left = slot.maxX + gap
             return slot
         }
     }
 
-    private static func square(_ side: CGFloat) -> CGSize {
+    private func onPixelGrid(_ points: CGFloat) -> CGFloat {
+        (points * scale).rounded(.down) / scale
+    }
+
+    private func square(_ side: CGFloat) -> CGSize {
         CGSize(width: side, height: side)
     }
 
-    private static func evenWidth(_ width: CGFloat) -> CGFloat {
+    private func evenWidth(_ width: CGFloat) -> CGFloat {
         (width / 2).rounded(.up) * 2
+    }
+}
+
+extension PillLayout {
+    func pose(of scene: PillScene) -> PillPose {
+        let rest = geometry(of: scene.state)
+        let drop = dropGlass(of: scene, resting: rest)
+        return PillPose(
+            drop: drop,
+            voice: voiceGlass(of: scene, resting: rest, beside: drop),
+            recordingDot: dropInk(geometry(of: .holding).sign, lit: scene.state == .holding, in: drop, of: scene),
+            lock: dropInk(geometry(of: .handsFree).sign, lit: scene.state == .handsFree, in: drop, of: scene),
+            marks: marks(of: scene, resting: rest),
+            failure: failure(of: scene, resting: rest))
+    }
+
+    private func dropGlass(of scene: PillScene, resting rest: PillGeometry) -> CGRect {
+        guard scene.stage != .budding else { return capsule(width: Self.thickness) }
+        return rest.drop ?? rest.voice
+    }
+
+    private func voiceGlass(of scene: PillScene, resting rest: PillGeometry, beside drop: CGRect) -> CGRect {
+        guard scene.stage == .budding else { return rest.voice }
+        let seed = Self.voiceSeed
+        return CGRect(x: drop.maxX - seed, y: drop.midY - seed / 2, width: seed, height: seed)
+    }
+
+    private func dropInk(_ sign: CGRect?, lit: Bool, in drop: CGRect, of scene: PillScene) -> PillInk {
+        let shows = lit && scene.showsDropInk
+        let end = roundEnd(of: drop)
+        let room = shows ? end : end.shrunk(by: Self.unlitSignScale)
+        return PillInk(frame: (sign ?? .null).moved(from: listeningGlass.drop, to: room), opacity: shows ? 1 : 0)
+    }
+
+    private func roundEnd(of glass: CGRect) -> CGRect {
+        CGRect(origin: glass.origin, size: square(glass.height))
+    }
+
+    private func marks(of scene: PillScene, resting rest: PillGeometry) -> [PillMark] {
+        let marks = switch scene.state {
+        case .holding, .handsFree: scene.isFlattened ? flattened(rest.bars) : hearing(rest.bars)
+        case .processing: waving(rest.dots)
+        case .failed: waving(dots(in: rest.voice)).map(\.stilled)
+        }
+        guard !scene.showsVoiceInk else { return marks }
+        let room = rest.voice.shrunk(by: Self.unlitInkScale)
+        return marks.map { $0.unlit(within: room, of: rest.voice) }
+    }
+
+    private func hearing(_ bars: [CGRect]) -> [PillMark] {
+        bars.map { PillMark(frame: $0, opacity: 1, hearing: 1, wave: 0) }
+    }
+
+    private func flattened(_ bars: [CGRect]) -> [PillMark] {
+        bars.map { PillMark(frame: centered(square(Self.flatBarHeight), in: $0), opacity: 1, hearing: 0, wave: 0) }
+    }
+
+    private func waving(_ dots: [CGRect]) -> [PillMark] {
+        (0..<Self.barCount).map { mark in
+            let isMiddle = (1...Self.dotCount).contains(mark)
+            return PillMark(frame: dots[Self.dot(ofMark: mark)], opacity: isMiddle ? 1 : 0, hearing: 0, wave: Self.waveHeight)
+        }
+    }
+
+    private func failure(of scene: PillScene, resting rest: PillGeometry) -> PillFailure? {
+        guard case .failed(let reason) = scene.state, let warning = rest.sign, let text = rest.reason else { return nil }
+        let room = scene.showsVoiceInk ? rest.voice : rest.voice.shrunk(by: Self.unlitInkScale)
+        let opacity: Double = scene.showsVoiceInk ? 1 : 0
+        return PillFailure(reason: reason,
+                           warning: PillInk(frame: warning.moved(from: rest.voice, to: room), opacity: opacity),
+                           text: PillInk(frame: text.moved(from: rest.voice, to: room), opacity: opacity),
+                           textSize: text.size)
+    }
+}
+
+private extension PillMark {
+    var stilled: PillMark {
+        PillMark(frame: frame, opacity: 0, hearing: 0, wave: 0)
+    }
+
+    func unlit(within room: CGRect, of voice: CGRect) -> PillMark {
+        PillMark(frame: frame.moved(from: voice, to: room), opacity: 0, hearing: hearing, wave: wave)
+    }
+}
+
+private extension CGRect {
+    func shrunk(by factor: CGFloat) -> CGRect {
+        insetBy(dx: width * (1 - factor) / 2, dy: height * (1 - factor) / 2)
+    }
+
+    func moved(from source: CGRect, to target: CGRect) -> CGRect {
+        let stretch = target.width / source.width
+        return CGRect(x: target.minX + (minX - source.minX) * stretch, y: target.minY + (minY - source.minY) * stretch,
+                      width: width * stretch, height: height * stretch)
     }
 }

@@ -6,6 +6,7 @@ final class PillDemo: NSObject, NSApplicationDelegate {
     enum Variant: String, CaseIterable {
         case current
         case glass
+        case glassReduced = "glass-reduced"
     }
 
     enum Stage: String, CaseIterable {
@@ -197,7 +198,8 @@ extension PillDemo.Variant {
     func makePill(rhythm: PillRhythm) -> any DemoPill {
         switch self {
         case .current: CurrentPill()
-        case .glass: GlassPill(rhythm: rhythm)
+        case .glass: GlassPill(rhythm: rhythm, motion: .full)
+        case .glassReduced: GlassPill(rhythm: rhythm, motion: .reduced)
         }
     }
 }

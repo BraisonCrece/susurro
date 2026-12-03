@@ -29,18 +29,24 @@ final class PillLayoutTests: XCTestCase {
         XCTAssertEqual((bars.last?.maxX ?? 0) - (bars.first?.minX ?? 0), 31)
     }
 
-    func testProcessingFoldsIntoOneCapsuleWithThreeFivePointDotsFivePointsApart() {
+    func testProcessingFoldsIntoOneCapsuleWithThreeFivePointDotsOnTheHalfPointsOfARetinaScreen() {
         let processing = geometry(of: .processing)
         XCTAssertNil(processing.drop)
         XCTAssertNil(processing.sign)
         XCTAssertEqual(processing.voice, CGRect(x: 134, y: 32, width: 52, height: 32))
-        XCTAssertEqual(processing.dots.map(\.minX), [147, 157, 167])
+        XCTAssertEqual(processing.dots.map(\.minX), [147.5, 157.5, 167.5])
         XCTAssertEqual(Set(processing.dots.map(\.size)), [CGSize(width: 5, height: 5)])
-        XCTAssertEqual(Set(processing.dots.map(\.minY)), [45])
+        XCTAssertEqual(Set(processing.dots.map(\.minY)), [45.5])
+    }
+
+    func testOnAScreenWithoutRetinaTheDotsSnapToWholePoints() {
+        let dots = PillLayout(scale: 1).geometry(of: .processing).dots
+        XCTAssertEqual(dots.map(\.minX), [147, 157, 167])
+        XCTAssertEqual(Set(dots.map(\.minY)), [45])
     }
 
     func testAnErrorFitsItsReasonRoundedUpToAnEvenWidthBesideTheWarning() {
-        let failure = PillLayout.geometry(of: .failed("Sin conexión con Groq")) { _ in 138.86 }
+        let failure = PillLayout(scale: 2) { _ in 138.86 }.geometry(of: .failed("Sin conexión con Groq"))
         XCTAssertNil(failure.drop)
         XCTAssertEqual(failure.reason, CGRect(x: 102, y: 40, width: 140, height: 16))
         XCTAssertEqual(failure.sign, CGRect(x: 78, y: 40, width: 18, height: 16))
@@ -48,40 +54,42 @@ final class PillLayoutTests: XCTestCase {
     }
 
     func testAnErrorNeverGrowsPastThreeHundredPoints() {
-        let failure = PillLayout.geometry(of: .failed("a very long reason")) { _ in 600 }
+        let failure = PillLayout(scale: 2) { _ in 600 }.geometry(of: .failed("a very long reason"))
         XCTAssertEqual(failure.voice, CGRect(x: 10, y: 32, width: 300, height: 32))
         XCTAssertEqual(failure.reason?.width, 250)
         XCTAssertEqual(failure.reason?.maxX, failure.voice.maxX - 13)
     }
 
-    func testEveryRestingShapeAndSlotStandsOnWholePoints() {
-        for geometry in everyRestingGeometry {
-            for frame in geometry.frames {
-                XCTAssertEqual(frame, frame.integral, "\(frame) in \(geometry)")
+    func testEveryRestingShapeAndSlotStandsOnThePixelGridOfItsScreen() {
+        for scale: CGFloat in [1, 2] {
+            for geometry in everyRestingGeometry(scale: scale) {
+                for frame in geometry.frames {
+                    let pixels = frame.applying(CGAffineTransform(scaleX: scale, y: scale))
+                    XCTAssertEqual(pixels, pixels.integral, "\(frame) at \(scale)x")
+                }
             }
         }
     }
 
     func testEveryGroupIsEvenWideSoItCentersOnTheWholePointAtTheCenterOfThePanel() {
-        for geometry in everyRestingGeometry {
+        for geometry in everyRestingGeometry(scale: 2) {
             XCTAssertTrue(Int(geometry.group.width).isMultiple(of: 2), "\(geometry.group)")
             XCTAssertEqual(geometry.group.midX, PillLayout.panel.midX)
             XCTAssertEqual(geometry.group.midY, PillLayout.panel.midY)
         }
     }
 
-    func testEveryMarkStaysInsideItsGlassWithinHalfAPointOfItsCenter() {
-        for geometry in everyRestingGeometry {
+    func testOnARetinaScreenEveryMarkSitsExactlyAtTheCenterOfItsGlass() {
+        for geometry in everyRestingGeometry(scale: 2) {
             let marks = geometry.bars + geometry.dots + [geometry.sign, geometry.reason].compactMap { $0 }
             for mark in marks {
                 let glass = geometry.drop.flatMap { $0.contains(mark) ? $0 : nil } ?? geometry.voice
                 XCTAssertTrue(glass.contains(mark), "\(mark) outside \(glass)")
-                XCTAssertLessThanOrEqual(abs(mark.midY - glass.midY), 0.5, "\(mark) in \(glass)")
+                XCTAssertEqual(mark.midY, glass.midY, "\(mark) in \(glass)")
             }
-            let content = (geometry.bars + geometry.dots).reduce(CGRect.null) { $0.union($1) }
-            if !content.isNull {
-                XCTAssertLessThanOrEqual(abs(content.midX - geometry.voice.midX), 0.5, "\(content) in \(geometry.voice)")
-            }
+            let row = (geometry.bars + geometry.dots + [geometry.sign, geometry.reason].compactMap { geometry.drop == nil ? $0 : nil })
+                .reduce(CGRect.null) { $0.union($1) }
+            XCTAssertEqual(row.midX, geometry.voice.midX, "\(row) in \(geometry.voice)")
         }
     }
 
@@ -92,13 +100,14 @@ final class PillLayoutTests: XCTestCase {
         XCTAssertEqual(PillLayout.flatBarHeight, geometry(of: .holding).bars.first?.width)
     }
 
-    private var everyRestingGeometry: [PillGeometry] {
-        [geometry(of: .holding), geometry(of: .handsFree), geometry(of: .processing)]
-            + reasonWidths.map { width in PillLayout.geometry(of: .failed("reason")) { _ in width } }
+    private func everyRestingGeometry(scale: CGFloat) -> [PillGeometry] {
+        let layout = PillLayout(scale: scale)
+        return [layout.geometry(of: .holding), layout.geometry(of: .handsFree), layout.geometry(of: .processing)]
+            + reasonWidths.map { width in PillLayout(scale: scale) { _ in width }.geometry(of: .failed("reason")) }
     }
 
     private func geometry(of state: PillState) -> PillGeometry {
-        PillLayout.geometry(of: state) { _ in 0 }
+        PillLayout(scale: 2).geometry(of: state)
     }
 }
 

@@ -5,14 +5,13 @@ struct GlassPillView: View {
     let display: PillDisplay
     let level: PillLevel
     let rhythm: PillRhythm
-    @Namespace private var glass
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var glassIDs
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ZStack {
             glassLayer
-            contentLayer
+            inkLayer
         }
         .panelSized()
     }
@@ -20,37 +19,40 @@ struct GlassPillView: View {
     private var glassLayer: some View {
         GlassEffectContainer(spacing: PillLayout.dropGap) {
             ZStack {
-                if let geometry {
-                    if let drop = geometry.drop {
-                        Color.clear.liquidGlass(.circle, id: "drop", at: drop, in: glass, leaving: leavingDrop)
-                    }
-                    Color.clear.liquidGlass(.capsule, id: "voice", at: geometry.voice, in: glass, leaving: leavingVoice)
+                if let pose {
+                    glass("drop", at: pose.drop)
+                    glass("voice", at: pose.voice)
                 }
             }
             .panelSized()
         }
     }
 
-    private var contentLayer: some View {
+    private var inkLayer: some View {
         ZStack {
-            if let state = display.state, let geometry {
-                if let drop = geometry.drop {
-                    StatusDrop(isLocked: state == .handsFree, sign: geometry.sign, drop: drop, rhythm: pace)
-                        .placed(at: drop, within: PillLayout.panel)
-                        .transition(contentTransition)
-                }
-                VoiceCapsule(state: state, geometry: geometry, level: level, display: display, rhythm: pace)
-                    .placed(at: geometry.voice, within: PillLayout.panel)
-                    .transition(contentTransition)
+            if let pose {
+                PillInks(pose: pose, level: level, rhythm: pace, waveStart: display.waveStart)
+                    .mask { GlassOutline(pose: pose) }
+                    .id(identity)
+                    .transition(.opacity)
             }
         }
         .panelSized()
         .foregroundStyle(ink)
-        .environment(\.pillContentTransition, contentTransition)
     }
 
-    private var geometry: PillGeometry? {
-        display.state.map { PillLayout.geometry(of: $0, measuring: PillReason.width(of:)) }
+    private func glass(_ part: String, at frame: CGRect) -> some View {
+        let id = "\(identity)-\(part)"
+        return Color.clear.liquidGlass(id: id, at: frame, in: glassIDs).id(id)
+    }
+
+    private var pose: PillPose? {
+        display.scene.map(PillLayout(scale: display.scale, measuring: PillReason.width(of:)).pose(of:))
+    }
+
+    private var identity: String {
+        guard display.reducesMotion, let state = display.scene?.state else { return "pill" }
+        return state.isListening ? "listening" : "\(state)"
     }
 
     private var ink: Color {
@@ -58,45 +60,46 @@ struct GlassPillView: View {
     }
 
     private var pace: PillRhythm {
-        reduceMotion ? .frozen : rhythm
-    }
-
-    private var contentTransition: AnyTransition {
-        reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85))
-    }
-
-    private var leavingDrop: GlassEffectTransition {
-        reduceMotion ? .identity : .matchedGeometry
-    }
-
-    private var leavingVoice: GlassEffectTransition {
-        reduceMotion ? .identity : .materialize
+        display.reducesMotion ? .frozen : rhythm
     }
 }
 
-private struct StatusDrop: View {
-    let isLocked: Bool
-    let sign: CGRect?
-    let drop: CGRect
-    let rhythm: PillRhythm
-    @Environment(\.pillContentTransition) private var swap
+private struct GlassOutline: View {
+    let pose: PillPose
 
     var body: some View {
         ZStack {
-            if let sign {
-                if isLocked {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.red)
-                        .placed(at: sign, within: drop)
-                        .transition(swap)
-                } else {
-                    RecordingDot(rhythm: rhythm)
-                        .placed(at: sign, within: drop)
-                        .transition(swap)
-                }
+            Capsule().placed(at: pose.drop)
+            Capsule().placed(at: pose.voice)
+        }
+        .panelSized()
+    }
+}
+
+private struct PillInks: View {
+    let pose: PillPose
+    let level: PillLevel
+    let rhythm: PillRhythm
+    let waveStart: Date
+
+    var body: some View {
+        ZStack {
+            RecordingDot(rhythm: rhythm)
+                .placed(at: pose.recordingDot.frame)
+                .presence(pose.recordingDot.opacity)
+            Image(systemName: "lock.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.red)
+                .placed(at: pose.lock.frame, sized: PillLayout.lockSize)
+                .presence(pose.lock.opacity)
+            VoiceMarks(marks: pose.marks, level: level, rhythm: rhythm, waveStart: waveStart)
+                .inkShadow()
+            if let failure = pose.failure {
+                FailureNote(failure: failure)
+                    .transition(.opacity)
             }
         }
+        .panelSized()
     }
 }
 
@@ -112,99 +115,82 @@ private struct RecordingDot: View {
     }
 }
 
-private struct VoiceCapsule: View {
-    let state: PillState
-    let geometry: PillGeometry
+private struct VoiceMarks: View {
+    let marks: [PillMark]
     let level: PillLevel
-    let display: PillDisplay
     let rhythm: PillRhythm
-    @Environment(\.pillContentTransition) private var swap
-
-    var body: some View {
-        ZStack {
-            switch state {
-            case .holding, .handsFree:
-                Waveform(bars: geometry.bars, voice: geometry.voice, level: level, isFlat: display.isFlattened, rhythm: rhythm)
-                    .transition(swap)
-            case .processing:
-                ProcessingDots(dots: geometry.dots, voice: geometry.voice, rhythm: rhythm)
-                    .transition(swap)
-            case .failed(let reason):
-                FailureNote(reason: reason, geometry: geometry)
-                    .transition(swap)
-            }
-        }
-    }
-}
-
-private struct Waveform: View {
-    let bars: [CGRect]
-    let voice: CGRect
-    let level: PillLevel
-    let isFlat: Bool
-    let rhythm: PillRhythm
+    let waveStart: Date
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
             let loudness = level.loudness(at: timeline.date)
             ZStack {
-                ForEach(0..<PillLayout.barCount, id: \.self) { bar in
-                    Capsule()
-                        .placed(at: frame(of: bar, at: timeline.date, loudness: loudness), within: voice)
+                ForEach(0..<PillLayout.barCount, id: \.self) { index in
+                    VoiceMark(mark: marks[index],
+                              voiceShare: voiceShare(ofBar: index, loudness: loudness, at: timeline.date),
+                              lift: rhythm.lift(ofDot: PillLayout.dot(ofMark: index), at: timeline.date, since: waveStart))
+                        .presence(marks[index].opacity)
                 }
             }
+            .panelSized()
         }
     }
 
-    private func frame(of bar: Int, at date: Date, loudness: CGFloat) -> CGRect {
-        let slot = bars[bar]
-        return slot.insetBy(dx: 0, dy: (slot.height - height(of: bar, at: date, loudness: loudness)) / 2)
-    }
-
-    private func height(of bar: Int, at date: Date, loudness: CGFloat) -> CGFloat {
-        isFlat ? PillLayout.flatBarHeight : PillLayout.barHeight(loudness: loudness, sway: rhythm.sway(ofBar: bar, at: date))
+    private func voiceShare(ofBar bar: Int, loudness: CGFloat, at date: Date) -> CGFloat {
+        PillLayout.barHeight(loudness: loudness, sway: rhythm.sway(ofBar: bar, at: date)) / PillLayout.tallestBar
     }
 }
 
-private struct ProcessingDots: View {
-    private static let liftHeight: CGFloat = 2
-    let dots: [CGRect]
-    let voice: CGRect
-    let rhythm: PillRhythm
+private struct VoiceMark: View, Animatable {
+    var frame: CGRect
+    var hearing: CGFloat
+    var wave: CGFloat
+    let voiceShare: CGFloat
+    let lift: CGFloat
+
+    init(mark: PillMark, voiceShare: CGFloat, lift: CGFloat) {
+        frame = mark.frame
+        hearing = mark.hearing
+        wave = mark.wave
+        self.voiceShare = voiceShare
+        self.lift = lift
+    }
+
+    var animatableData: AnimatablePair<CGRect.AnimatableData, AnimatablePair<CGFloat, CGFloat>> {
+        get { AnimatablePair(frame.animatableData, AnimatablePair(hearing, wave)) }
+        set {
+            frame.animatableData = newValue.first
+            hearing = newValue.second.first
+            wave = newValue.second.second
+        }
+    }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: rhythm.isFrozen)) { timeline in
-            ZStack {
-                ForEach(0..<PillLayout.dotCount, id: \.self) { dot in
-                    Circle()
-                        .placed(at: dots[dot], within: voice)
-                        .offset(y: -Self.liftHeight * rhythm.lift(ofDot: dot, at: timeline.date))
-                }
-            }
-        }
+        Capsule()
+            .frame(width: frame.width, height: frame.height * (1 - hearing * (1 - voiceShare)))
+            .position(x: frame.midX, y: frame.midY - wave * lift)
     }
 }
 
 private struct FailureNote: View {
-    let reason: String
-    let geometry: PillGeometry
+    let failure: PillFailure
 
     var body: some View {
         ZStack {
-            if let warning = geometry.sign {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.orange)
-                    .placed(at: warning, within: geometry.voice)
-            }
-            if let slot = geometry.reason {
-                Text(reason)
-                    .font(Font(PillReason.font))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .placed(at: slot, within: geometry.voice)
-            }
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.orange)
+                .placed(at: failure.warning.frame, sized: PillLayout.warningSize)
+                .presence(failure.warning.opacity)
+            Text(failure.reason)
+                .font(Font(PillReason.font))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .inkShadow()
+                .placed(at: failure.text.frame, sized: failure.textSize)
+                .presence(failure.text.opacity)
         }
+        .panelSized()
     }
 }
 
@@ -216,26 +202,48 @@ enum PillReason {
     }
 }
 
-private extension EnvironmentValues {
-    @Entry var pillContentTransition: AnyTransition = .opacity
+private struct Presence: ViewModifier, Animatable {
+    var level: Double
+
+    var animatableData: Double {
+        get { level }
+        set { level = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.opacity(level * level)
+    }
 }
 
 private extension View {
+    func presence(_ level: Double) -> some View {
+        modifier(Presence(level: level))
+    }
+
     func panelSized() -> some View {
         frame(width: PillLayout.panel.width, height: PillLayout.panel.height)
     }
 
-    func placed(at slot: CGRect, within container: CGRect) -> some View {
+    func placed(at slot: CGRect) -> some View {
         frame(width: slot.width, height: slot.height)
-            .position(x: slot.midX - container.minX, y: slot.midY - container.minY)
+            .position(x: slot.midX, y: slot.midY)
     }
 
-    func liquidGlass(_ shape: some Shape, id: String, at frame: CGRect, in namespace: Namespace.ID,
-                     leaving transition: GlassEffectTransition) -> some View {
+    func placed(at slot: CGRect, sized natural: CGSize) -> some View {
+        frame(width: natural.width, height: natural.height)
+            .scaleEffect(slot.width / natural.width)
+            .position(x: slot.midX, y: slot.midY)
+    }
+
+    func inkShadow() -> some View {
+        shadow(color: .black.opacity(0.3), radius: 0.75, y: 0.5)
+    }
+
+    func liquidGlass(id: String, at frame: CGRect, in namespace: Namespace.ID) -> some View {
         self.frame(width: frame.width, height: frame.height)
-            .glassEffect(.regular, in: shape)
+            .glassEffect(.regular, in: .capsule)
             .glassEffectID(id, in: namespace)
-            .glassEffectTransition(transition)
+            .glassEffectTransition(.materialize)
             .position(x: frame.midX, y: frame.midY)
     }
 }

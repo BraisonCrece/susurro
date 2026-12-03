@@ -56,7 +56,7 @@ final class PillRhythmTests: XCTestCase {
         for moment in moments {
             XCTAssertEqual(PillRhythm.frozen.pulse(at: moment), 1)
             XCTAssertEqual((0..<5).map { PillRhythm.frozen.sway(ofBar: $0, at: moment) }, [0.6, 0.85, 1, 0.85, 0.6])
-            XCTAssertEqual((0..<3).map { PillRhythm.frozen.lift(ofDot: $0, at: moment) }, [0, 0, 0])
+            XCTAssertEqual((0..<3).map { PillRhythm.frozen.lift(ofDot: $0, at: moment, since: moments[0]) }, [0, 0, 0])
         }
     }
 
@@ -76,12 +76,24 @@ final class PillRhythmTests: XCTestCase {
     }
 
     func testEachLiveDotRisesLikeTheDotBeforeItSixteenHundredthsOfASecondLater() {
+        let start = moments[0]
         for moment in moments {
             for dot in 1..<3 {
-                let lift = PillRhythm.live.lift(ofDot: dot, at: moment + 0.16)
-                XCTAssertEqual(lift, PillRhythm.live.lift(ofDot: dot - 1, at: moment), accuracy: 1e-9)
+                let lift = PillRhythm.live.lift(ofDot: dot, at: moment + 0.16, since: start)
+                XCTAssertEqual(lift, PillRhythm.live.lift(ofDot: dot - 1, at: moment, since: start), accuracy: 1e-9)
                 XCTAssertTrue((0...1).contains(lift))
             }
         }
+    }
+
+    func testTheWaveHoldsStillUntilItStartsAndThenRisesFromRest() {
+        let start = moments[20]
+        for moment in moments[..<20] {
+            XCTAssertEqual((0..<3).map { PillRhythm.live.lift(ofDot: $0, at: moment, since: start) }, [0, 0, 0])
+        }
+        let firstSteps = (1...5).map { PillRhythm.live.lift(ofDot: 0, at: start + Double($0) * 0.01, since: start) }
+        XCTAssertEqual(firstSteps, firstSteps.sorted())
+        XCTAssertLessThan(firstSteps[0], 0.06)
+        XCTAssertEqual(PillRhythm.live.lift(ofDot: 2, at: start + 0.3, since: start), 0)
     }
 }
