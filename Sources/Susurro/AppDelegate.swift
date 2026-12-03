@@ -5,7 +5,22 @@ import Sparkle
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private enum State { case idle, recording, processing }
+    private enum State: Equatable {
+        case idle
+        case holding
+        case handsFree
+        case processing
+        case failed(String)
+
+        var isRecording: Bool { self == .holding || self == .handsFree }
+
+        var acceptsNewDictation: Bool {
+            switch self {
+            case .idle, .failed: true
+            case .holding, .handsFree, .processing: false
+            }
+        }
+    }
 
     private var statusItem: NSStatusItem!
     private let recorder = AudioRecorder()
@@ -40,16 +55,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var state: State = .idle {
         didSet {
             guard state != oldValue else { return }
-            statusItem.button?.image = state == .recording ? recordingIcon : idleIcon
-            switch state {
-            case .idle:
-                pill.hide()
-                // Whatever ended (dictation, cancel), leave the engine prepared so the
-                // next press starts capturing with less cold-start loss.
-                prewarmRecorder()
-            case .recording: pill.showHolding()
-            case .processing: pill.showProcessing()
-            }
+            errorDismissal?.invalidate()
+            statusItem.button?.image = icon(for: state)
+            present(state)
+        }
+    }
+
+    private func icon(for state: State) -> NSImage? {
+        switch state {
+        case .holding, .handsFree: recordingIcon
+        case .failed: errorIcon
+        case .idle, .processing: idleIcon
+        }
+    }
+
+    private func present(_ state: State) {
+        switch state {
+        case .idle:
+            pill.hide()
+            // Whatever ended (dictation, cancel), leave the engine prepared so the
+            // next press starts capturing with less cold-start loss.
+            prewarmRecorder()
+        case .holding: pill.showHolding()
+        case .handsFree: pill.showHandsFree()
+        case .processing: pill.showProcessing()
+        case .failed(let reason):
+            pill.showError(reason)
+            prewarmRecorder()
+            dismissError(after: Self.errorDisplayDuration)
+        }
+    }
+
+    private static let errorDisplayDuration: TimeInterval = 2.4
+    private var errorDismissal: Timer?
+
+    private func dismissError(after delay: TimeInterval) {
+        errorDismissal = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.state = .idle }
         }
     }
 
@@ -68,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recorder.onLevel = { @Sendable [pill] level in pill.update(level: level) }
         hotkey.onPress = { [weak self] in self?.startRecording() }
         hotkey.onRelease = { [weak self] in self?.stopAndProcess() }
+        hotkey.onLatch = { [weak self] in self?.latchRecording() }
         hotkey.onCancel = { [weak self] in self?.cancelRecording() }
         hotkey.start()
         prewarmRecorder()
@@ -170,21 +213,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recordingCap: Timer?
 
     private func startRecording() {
-        guard state == .idle else { return }
+        guard state.acceptsNewDictation else {
+            hotkey.endGesture()
+            return
+        }
         do {
             try recorder.start()
-            state = .recording
+            state = .holding
             recordingCap = Timer.scheduledTimer(withTimeInterval: Self.maxRecordingDuration,
                                                 repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated { self?.endCappedRecording() }
             }
         } catch {
             NSLog("[Susurro] record start failed: \(error)")
+            hotkey.endGesture()
         }
     }
 
+    private func latchRecording() {
+        guard state == .holding else { return }
+        state = .handsFree
+    }
+
     private func endCappedRecording() {
-        guard state == .recording else { return }
+        guard state.isRecording else { return }
         hotkey.endGesture()
         stopAndProcess()
     }
@@ -192,14 +244,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The user regretted the dictation mid-recording (or it was a shortcut all along):
     /// throw the audio away, nothing reaches the network.
     private func cancelRecording() {
-        guard state == .recording else { return }
+        guard state.isRecording else { return }
         recordingCap?.invalidate()
         recorder.stop()?.removeFile()
+        pill.cancel()
         state = .idle
     }
 
     private func stopAndProcess() {
-        guard state == .recording else { return }
+        guard state.isRecording else { return }
         recordingCap?.invalidate()
         guard let recording = recorder.stop() else {
             state = .idle
@@ -229,7 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The only place a dictation outcome becomes UI.
     @MainActor
     private func finish(with outcome: DictationOutcome) {
-        state = .idle
+        state = Self.state(after: outcome)
         switch outcome {
         case .injected(let text):
             lastDictation = text
@@ -248,8 +301,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .failed(let error):
             NSLog("[Susurro] pipeline failed: \(error.localizedDescription)")
             showLastError(Self.describe(error))
-            flashErrorIcon()
         }
+    }
+
+    private static func state(after outcome: DictationOutcome) -> State {
+        guard case .failed(let error) = outcome else { return .idle }
+        return .failed(describe(error))
     }
 
     private func showLastError(_ description: String) {
@@ -273,16 +330,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return "Sin conexión con Groq"
         default:
             return error.localizedDescription
-        }
-    }
-
-    /// Brief ⚠️ in the menu bar: enough to say "that dictation was lost" without
-    /// interrupting whatever the user is doing (details are in the log).
-    private func flashErrorIcon() {
-        statusItem.button?.image = errorIcon
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-            guard let self, self.state == .idle else { return }
-            self.statusItem.button?.image = self.idleIcon
         }
     }
 

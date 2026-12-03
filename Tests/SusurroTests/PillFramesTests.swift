@@ -11,7 +11,8 @@ final class PillFramesScriptTests: XCTestCase {
             "09-appear-hold", "10-hold-cancel",
             "11-appear-hold", "12-hold-processing", "13-processing-hold",
             "14-hold-cancel", "15-appear-hold",
-            "16-hold-cancel", "17-appear-hold", "18-hold-hide",
+            "16-hold-cancel", "17-appear-hold", "18-hold-processing",
+            "19-processing-error", "20-error-hold", "21-hold-hide",
         ])
     }
 

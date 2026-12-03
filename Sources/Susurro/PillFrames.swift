@@ -71,6 +71,9 @@ extension PillFrames {
             Step(transition: "appear-hold", change: .enter(.hold)),
             Step(transition: "hold-cancel", change: .enter(.cancel), dwell: dissolvingInterruption),
             Step(transition: "appear-hold", change: .enter(.hold)),
+            Step(transition: "hold-processing", change: .enter(.processing)),
+            Step(transition: "processing-error", change: .enter(.error)),
+            Step(transition: "error-hold", change: .enter(.hold)),
             Step(transition: "hold-hide", change: .hide),
         ]
 
