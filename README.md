@@ -4,8 +4,8 @@ Smart dictation for macOS, in the spirit of Wispr Flow / SuperWhisper, with all 
 processing in the cloud via Groq. Native menu bar app, no local compute.
 
 **Flow:** hold ⌥ (right Option) and speak → on release, the audio goes to Groq Whisper
-(`whisper-large-v3-turbo`) → the raw transcript goes through a fast LLM
-(`llama-3.3-70b-versatile`) that removes filler words, applies self-corrections and fixes
+(`whisper-large-v3`) → the raw transcript goes through an LLM
+(`openai/gpt-oss-120b`) that removes filler words, applies self-corrections and fixes
 punctuation → the clean text is pasted wherever your cursor is, and your clipboard is
 restored.
 
@@ -89,8 +89,8 @@ launch), which you can also edit by hand — restart the app to pick up changes:
 ```json
 {
   "groqApiKey": "gsk_...",
-  "transcriptionModel": "whisper-large-v3-turbo",
-  "cleanupModel": "llama-3.3-70b-versatile",
+  "transcriptionModel": "whisper-large-v3",
+  "cleanupModel": "openai/gpt-oss-120b",
   "languages": ["es", "gl", "en"]
 }
 ```

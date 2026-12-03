@@ -1,8 +1,8 @@
 import Foundation
 
 struct Config {
-    static let defaultTranscriptionModel = "whisper-large-v3-turbo"
-    static let defaultCleanupModel = "llama-3.3-70b-versatile"
+    static let defaultTranscriptionModel = "whisper-large-v3"
+    static let defaultCleanupModel = "openai/gpt-oss-120b"
     /// Retried on HTTP 429: Groq rate-limits per model, so another model has its own
     /// untouched daily token budget. gpt-oss-20b over 8b-instant because it never drops or
     /// mutates dictated words — it under-punctuates instead, the right failure mode here.

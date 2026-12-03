@@ -1,7 +1,7 @@
 import Foundation
 
 /// Two Groq calls on OpenAI-compatible endpoints:
-/// 1. Whisper Large v3 Turbo for transcription.
+/// 1. Whisper Large v3 for transcription.
 /// 2. A fast chat model that rewrites the raw transcript into clean, final text.
 struct GroqClient {
     enum ClientError: LocalizedError {
