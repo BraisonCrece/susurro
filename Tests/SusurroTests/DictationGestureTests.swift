@@ -6,13 +6,13 @@ final class DictationGestureTests: XCTestCase {
 
     func testHoldingTheTriggerDictatesAndReleasingItProcesses() {
         var gesture = DictationGesture()
-        XCTAssertEqual(gesture.trigger(pressed: true, at: start), .press)
+        XCTAssertEqual(gesture.trigger(pressed: true, at: start), .press(.dictation))
         XCTAssertEqual(gesture.trigger(pressed: false, at: start + 0.4), .release)
     }
 
     func testACleanTapLatchesTheDictationHandsFree() {
         var gesture = DictationGesture()
-        XCTAssertEqual(gesture.trigger(pressed: true, at: start), .press)
+        XCTAssertEqual(gesture.trigger(pressed: true, at: start), .press(.dictation))
         XCTAssertEqual(gesture.trigger(pressed: false, at: start + 0.39), .latch)
     }
 
@@ -20,7 +20,7 @@ final class DictationGestureTests: XCTestCase {
         var gesture = latched()
         XCTAssertEqual(gesture.trigger(pressed: true, at: start + 2), .release)
         XCTAssertNil(gesture.trigger(pressed: false, at: start + 2.1))
-        XCTAssertEqual(gesture.trigger(pressed: true, at: start + 3), .press)
+        XCTAssertEqual(gesture.trigger(pressed: true, at: start + 3), .press(.dictation))
     }
 
     func testATapThatWasAShortcutCancelsInsteadOfLatching() {
@@ -34,7 +34,7 @@ final class DictationGestureTests: XCTestCase {
         var gesture = latched()
         XCTAssertEqual(gesture.cancelKey(pressed: true), .cancel)
         XCTAssertNil(gesture.cancelKey(pressed: false))
-        XCTAssertEqual(gesture.trigger(pressed: true, at: start + 2), .press)
+        XCTAssertEqual(gesture.trigger(pressed: true, at: start + 2), .press(.dictation))
     }
 
     func testTheCancelKeyEndsAHeldDictationAndTheTriggersReleaseFiresNothing() {
@@ -59,7 +59,7 @@ final class DictationGestureTests: XCTestCase {
     func testEndingALatchedDictationFromOutsideLetsTheNextPressStartAfresh() {
         var gesture = latched()
         gesture.end()
-        XCTAssertEqual(gesture.trigger(pressed: true, at: start + 2), .press)
+        XCTAssertEqual(gesture.trigger(pressed: true, at: start + 2), .press(.dictation))
     }
 
     func testEndingAHeldDictationFromOutsideDrainsTheTriggersRelease() {
@@ -67,7 +67,7 @@ final class DictationGestureTests: XCTestCase {
         _ = gesture.trigger(pressed: true, at: start)
         gesture.end()
         XCTAssertNil(gesture.trigger(pressed: false, at: start + 0.2))
-        XCTAssertEqual(gesture.trigger(pressed: true, at: start + 1), .press)
+        XCTAssertEqual(gesture.trigger(pressed: true, at: start + 1), .press(.dictation))
     }
 
     private func latched() -> DictationGesture {

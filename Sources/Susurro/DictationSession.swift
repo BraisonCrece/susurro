@@ -1,11 +1,16 @@
 import Foundation
 
+enum SessionMode: Equatable {
+    case dictation
+    case command
+}
+
 struct DictationSession {
     enum State: Equatable {
         case idle
-        case holding
-        case handsFree
-        case processing
+        case holding(SessionMode)
+        case handsFree(SessionMode)
+        case processing(SessionMode)
         case failed(String)
     }
 
@@ -23,14 +28,15 @@ struct DictationSession {
     }
 
     enum Event: Equatable {
-        case press
-        case microphoneStarted
+        case press(SessionMode)
+        case microphoneStarted(SessionMode)
         case microphoneFailed
         case latch
         case release
         case cancel
         case speechCaptured
         case nothingCaptured
+        case reject(String)
         case finished
         case failed(String)
         case expired(Deadline, ticket: Int)
@@ -38,9 +44,9 @@ struct DictationSession {
     }
 
     enum Effect: Equatable {
-        case startMicrophone
+        case startMicrophone(SessionMode)
         case endGesture
-        case stopRecording
+        case stopRecording(SessionMode)
         case discardRecording
         case paste(String)
         case present(State)
@@ -52,22 +58,25 @@ struct DictationSession {
 
     mutating func handle(_ event: Event) -> [Effect] {
         switch (event, state) {
-        case (.press, .idle), (.press, .failed):
-            [.startMicrophone]
+        case (.press(let mode), .idle), (.press(let mode), .failed):
+            [.startMicrophone(mode)]
         case (.press, _), (.microphoneFailed, _):
             [.endGesture]
-        case (.microphoneStarted, .idle), (.microphoneStarted, .failed):
-            record()
-        case (.latch, .holding):
-            enter(.handsFree)
-        case (.release, .holding), (.release, .handsFree):
-            [.stopRecording]
+        case (.microphoneStarted(let mode), .idle), (.microphoneStarted(let mode), .failed):
+            record(mode)
+        case (.latch, .holding(let mode)):
+            enter(.handsFree(mode))
+        case (.release, .holding(let mode)), (.release, .handsFree(let mode)):
+            [.stopRecording(mode)]
         case (.cancel, .holding), (.cancel, .handsFree):
             [.discardRecording] + enter(.idle)
-        case (.speechCaptured, .holding), (.speechCaptured, .handsFree):
-            enter(.processing)
+        case (.speechCaptured, .holding(let mode)), (.speechCaptured, .handsFree(let mode)):
+            enter(.processing(mode))
         case (.nothingCaptured, .holding), (.nothingCaptured, .handsFree):
             enter(.idle)
+        case (.reject(let reason), .idle), (.reject(let reason), .failed),
+             (.reject(let reason), .holding), (.reject(let reason), .handsFree):
+            [.endGesture] + fail(because: reason)
         case (.finished, .processing):
             enter(.idle)
         case (.failed(let reason), .processing):
@@ -83,8 +92,8 @@ struct DictationSession {
         }
     }
 
-    private mutating func record() -> [Effect] {
-        enter(.holding) + [arm(.recordingCap)]
+    private mutating func record(_ mode: SessionMode) -> [Effect] {
+        enter(.holding(mode)) + [arm(.recordingCap)]
     }
 
     private mutating func fail(because reason: String) -> [Effect] {
@@ -93,8 +102,8 @@ struct DictationSession {
 
     private mutating func expire(_ deadline: Deadline) -> [Effect] {
         switch (deadline, state) {
-        case (.recordingCap, .holding), (.recordingCap, .handsFree):
-            [.endGesture, .stopRecording]
+        case (.recordingCap, .holding(let mode)), (.recordingCap, .handsFree(let mode)):
+            [.endGesture, .stopRecording(mode)]
         case (.errorDisplay, .failed):
             enter(.idle)
         default:

@@ -55,6 +55,12 @@ hands-free until you tap it again. Symbol shortcuts stay safe — a tap that was
 Regretted it mid-sentence? Tap **left ⌥** while recording and the dictation is discarded —
 the audio never leaves your machine.
 
+Want to transform text you already wrote? Select it in any app, hold **⌥⇧Space** (or tap it
+for hands-free), and say an instruction (*"tradúcelo al inglés"*, *"hazlo más formal"*,
+*"resúmelo en tres puntos"*). On release, Susurro replaces the selection directly — **⌘Z**
+undoes it natively, and the result is also saved in **⌃⇧V**. Change or disable the shortcut
+in **Configuración…**.
+
 Lost a dictation because no text field had focus? Click into one and press **⌃⇧V**:
 Susurro pastes your last dictation there and leaves it on your clipboard, so you can paste
 it again anywhere. Before your first dictation the pill tells you there is nothing to
@@ -116,7 +122,9 @@ codes in order of preference; empty = pure auto-detection; the legacy `language`
 still read), `dictionary` (array of terms for the personal dictionary), `corrections`
 (object mapping habitual mishearings to their exact spelling, e.g. `{"clod": "Claude"}` —
 applied deterministically on whole words, before and independently of the refiner),
-`useCursorContext` (default `true`), `paragraphsInLongDictations` (default `true`), and `technicalApps` (array of bundle IDs that trigger
+`useCursorContext` (default `true`), `paragraphsInLongDictations` (default `true`),
+`maxCommandSelectionCharacters` (optional character cap for Command Mode; omitted =
+unlimited), and `technicalApps` (array of bundle IDs that trigger
 technical mode). The `GROQ_API_KEY` environment variable is also honored.
 
 ## Permissions

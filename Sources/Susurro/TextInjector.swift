@@ -58,7 +58,7 @@ enum TextInjector {
     }
 }
 
-private extension NSPasteboard {
+extension NSPasteboard {
     typealias Snapshot = [[PasteboardType: Data]]
 
     func borrow(toPaste text: String, through paste: () -> Void) {

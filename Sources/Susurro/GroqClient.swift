@@ -73,19 +73,33 @@ struct GroqClient {
 
     func cleanup(transcript: String, model: String, context: String?, technical: Bool,
                  layout: TextLayout, detectedLanguage: String?) async throws -> String {
+        try await chat(
+            system: PromptBuilder.systemPrompt(config: config, context: context,
+                                               technical: technical, layout: layout,
+                                               detectedLanguage: detectedLanguage),
+            // Bare transcripts that read like requests ("escríbeme un resumen…") get
+            // executed by the model instead of transcribed; the tags mark them as data.
+            user: "<transcript>\n\(transcript)\n</transcript>",
+            model: model
+        )
+    }
+
+    func transform(selection: String, instruction: String, model: String) async throws -> String {
+        try await chat(
+            system: PromptBuilder.commandSystemPrompt(config: config),
+            user: PromptBuilder.commandUserMessage(instruction: instruction, selection: selection),
+            model: model
+        )
+    }
+
+    private func chat(system: String, user: String, model: String) async throws -> String {
         var request = makeRequest(path: "chat/completions", contentType: "application/json")
         request.httpBody = try JSONEncoder().encode(ChatRequest(
             model: model,
             temperature: 0,
             messages: [
-                .init(role: "system",
-                      content: PromptBuilder.systemPrompt(config: config, context: context,
-                                                          technical: technical,
-                                                          layout: layout,
-                                                          detectedLanguage: detectedLanguage)),
-                // Bare transcripts that read like requests ("escríbeme un resumen…") get
-                // executed by the model instead of transcribed; the tags mark them as data.
-                .init(role: "user", content: "<transcript>\n\(transcript)\n</transcript>")
+                .init(role: "system", content: system),
+                .init(role: "user", content: user),
             ]
         ))
 

@@ -7,26 +7,26 @@ final class DictationSessionTests: XCTestCase {
     func testHoldingTheTriggerRecordsThenProcessesWhatWasSaid() {
         var dictation = StagedDictation()
         dictation.hold(for: 1)
-        XCTAssertEqual(dictation.presented, [.holding, .processing])
+        XCTAssertEqual(dictation.presented, [.holding(.dictation), .processing(.dictation)])
     }
 
     func testATapLatchesTheRecordingHandsFreeUntilTheNextTap() {
         var dictation = StagedDictation()
         dictation.tap()
         dictation.wait(5)
-        XCTAssertEqual(dictation.session.state, .handsFree)
+        XCTAssertEqual(dictation.session.state, .handsFree(.dictation))
         dictation.tap()
-        XCTAssertEqual(dictation.presented, [.holding, .handsFree, .processing])
+        XCTAssertEqual(dictation.presented, [.holding(.dictation), .handsFree(.dictation), .processing(.dictation)])
     }
 
     func testATapWhileProcessingIsRefusedWithoutSwallowingTheNextPress() {
         var dictation = StagedDictation()
         dictation.hold(for: 1)
         dictation.tap()
-        XCTAssertEqual(dictation.session.state, .processing)
+        XCTAssertEqual(dictation.session.state, .processing(.dictation))
         dictation.send(.finished)
         dictation.press()
-        XCTAssertEqual(dictation.session.state, .holding)
+        XCTAssertEqual(dictation.session.state, .holding(.dictation))
     }
 
     func testAMicrophoneThatWillNotStartRefusesThePressWithoutSwallowingTheNextOne() {
@@ -36,22 +36,22 @@ final class DictationSessionTests: XCTestCase {
         XCTAssertEqual(dictation.presented, [])
         dictation.microphoneStarts = true
         dictation.press()
-        XCTAssertEqual(dictation.session.state, .holding)
+        XCTAssertEqual(dictation.session.state, .holding(.dictation))
     }
 
     func testOnlyAnIdleOrFailedSessionTakesAPressAndEveryRefusedPressEndsTheGesture() {
         var dictation = StagedDictation()
-        XCTAssertEqual(dictation.session.handle(.press), [.startMicrophone])
+        XCTAssertEqual(dictation.session.handle(.press(.dictation)), [.startMicrophone(.dictation)])
         dictation.press()
-        XCTAssertEqual(dictation.session.handle(.press), [.endGesture])
+        XCTAssertEqual(dictation.session.handle(.press(.dictation)), [.endGesture])
         dictation.release()
-        XCTAssertEqual(dictation.session.state, .handsFree)
-        XCTAssertEqual(dictation.session.handle(.press), [.endGesture])
+        XCTAssertEqual(dictation.session.state, .handsFree(.dictation))
+        XCTAssertEqual(dictation.session.handle(.press(.dictation)), [.endGesture])
         dictation.tap()
-        XCTAssertEqual(dictation.session.state, .processing)
-        XCTAssertEqual(dictation.session.handle(.press), [.endGesture])
+        XCTAssertEqual(dictation.session.state, .processing(.dictation))
+        XCTAssertEqual(dictation.session.handle(.press(.dictation)), [.endGesture])
         dictation.send(.failed(reason))
-        XCTAssertEqual(dictation.session.handle(.press), [.startMicrophone])
+        XCTAssertEqual(dictation.session.handle(.press(.dictation)), [.startMicrophone(.dictation)])
     }
 
     func testAMicrophoneThatFailsToStartEndsTheGestureAndChangesNothingElse() {
@@ -73,14 +73,14 @@ final class DictationSessionTests: XCTestCase {
         dictation.wait(1)
         dictation.release()
         XCTAssertEqual(dictation.discarded, 1)
-        XCTAssertEqual(dictation.presented, [.holding, .idle])
+        XCTAssertEqual(dictation.presented, [.holding(.dictation), .idle])
     }
 
     func testAReleaseWithoutSpeechGoesStraightBackToIdle() {
         var dictation = StagedDictation()
         dictation.capturesSpeech = false
         dictation.hold(for: 1)
-        XCTAssertEqual(dictation.presented, [.holding, .idle])
+        XCTAssertEqual(dictation.presented, [.holding(.dictation), .idle])
     }
 
     func testAFailureShowsItsReasonForTwoPointFourSecondsThenGoesIdle() {
@@ -97,8 +97,8 @@ final class DictationSessionTests: XCTestCase {
         dictation.wait(1)
         dictation.press()
         dictation.wait(3)
-        XCTAssertEqual(dictation.session.state, .holding)
-        XCTAssertEqual(dictation.presented.suffix(2), [.failed(reason), .holding])
+        XCTAssertEqual(dictation.session.state, .holding(.dictation))
+        XCTAssertEqual(dictation.presented.suffix(2), [.failed(reason), .holding(.dictation)])
     }
 
     func testEachFailureShowsForItsOwnFullTime() {
@@ -127,12 +127,12 @@ final class DictationSessionTests: XCTestCase {
         var dictation = StagedDictation()
         dictation.tap()
         dictation.wait(299.8)
-        XCTAssertEqual(dictation.session.state, .handsFree)
+        XCTAssertEqual(dictation.session.state, .handsFree(.dictation))
         dictation.wait(0.2)
-        XCTAssertEqual(dictation.session.state, .processing)
+        XCTAssertEqual(dictation.session.state, .processing(.dictation))
         dictation.send(.finished)
         dictation.press()
-        XCTAssertEqual(dictation.session.state, .holding)
+        XCTAssertEqual(dictation.session.state, .holding(.dictation))
     }
 
     func testTheCapOfAnEarlierRecordingNeverCutsALaterOne() {
@@ -142,17 +142,17 @@ final class DictationSessionTests: XCTestCase {
         dictation.wait(100)
         dictation.press()
         dictation.wait(299.8)
-        XCTAssertEqual(dictation.session.state, .holding)
+        XCTAssertEqual(dictation.session.state, .holding(.dictation))
         dictation.wait(0.4)
-        XCTAssertEqual(dictation.session.state, .processing)
+        XCTAssertEqual(dictation.session.state, .processing(.dictation))
     }
 
     func testTheCapNeverFiresOnceTheRecordingHasEnded() {
         var dictation = StagedDictation()
         dictation.hold(for: 1)
         dictation.wait(400)
-        XCTAssertEqual(dictation.session.state, .processing)
-        XCTAssertEqual(dictation.presented, [.holding, .processing])
+        XCTAssertEqual(dictation.session.state, .processing(.dictation))
+        XCTAssertEqual(dictation.presented, [.holding(.dictation), .processing(.dictation)])
     }
 
     func testSignalsThatDoNotFitTheStateChangeNothing() {
@@ -167,7 +167,7 @@ final class DictationSessionTests: XCTestCase {
         for event in [DictationSession.Event.latch, .release, .cancel, .speechCaptured, .nothingCaptured] {
             XCTAssertEqual(dictation.session.handle(event), [], "\(event) while processing")
         }
-        XCTAssertEqual(dictation.session.state, .processing)
+        XCTAssertEqual(dictation.session.state, .processing(.dictation))
     }
 
     func testRecallingTheLastDictationPastesItAgain() {
@@ -203,7 +203,7 @@ final class DictationSessionTests: XCTestCase {
         assertIgnoresRecalls(&dictation.session)
         dictation.tap()
         assertIgnoresRecalls(&dictation.session)
-        XCTAssertEqual(dictation.presented, [.holding, .handsFree, .processing])
+        XCTAssertEqual(dictation.presented, [.holding(.dictation), .handsFree(.dictation), .processing(.dictation)])
     }
 
     private func assertIgnoresRecalls(_ session: inout DictationSession, line: UInt = #line) {
@@ -282,7 +282,7 @@ private struct StagedDictation {
 
     private mutating func signal(_ signal: DictationGesture.Signal?) {
         switch signal {
-        case .press: send(.press)
+        case .press(let mode): send(.press(mode))
         case .release: send(.release)
         case .latch: send(.latch)
         case .cancel: send(.cancel)
@@ -292,7 +292,7 @@ private struct StagedDictation {
 
     private mutating func perform(_ effect: DictationSession.Effect) {
         switch effect {
-        case .startMicrophone: send(microphoneStarts ? .microphoneStarted : .microphoneFailed)
+        case .startMicrophone(let mode): send(microphoneStarts ? .microphoneStarted(mode) : .microphoneFailed)
         case .endGesture: gesture.end()
         case .stopRecording: send(capturesSpeech ? .speechCaptured : .nothingCaptured)
         case .discardRecording: discarded += 1

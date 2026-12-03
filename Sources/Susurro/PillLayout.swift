@@ -53,7 +53,9 @@ struct PillPose: Equatable {
     var drop: CGRect
     var voice: CGRect
     var recordingDot: PillInk
+    var commandSign: PillInk
     var lock: PillInk
+    var isCommand: Bool
     var marks: [PillMark]
     var failure: PillFailure?
 }
@@ -65,6 +67,7 @@ struct PillLayout {
     static let dotCount = 3
     static let waveHeight: CGFloat = 2
     static let lockSize = CGSize(width: 12, height: 14)
+    static let commandSize = CGSize(width: 14, height: 14)
     static let warningSize = CGSize(width: 18, height: 16)
 
     private static let thickness: CGFloat = 32
@@ -113,7 +116,8 @@ struct PillLayout {
     func geometry(of state: PillState) -> PillGeometry {
         switch state {
         case .holding: listening(showing: Self.recordingDot)
-        case .handsFree: listening(showing: Self.lockSize)
+        case .commandHolding: listening(showing: Self.commandSize)
+        case .handsFree, .commandHandsFree: listening(showing: Self.lockSize)
         case .processing: processing
         case .failed(let reason): failure(reasonWidth: evenWidth(measure(reason)))
         }
@@ -191,7 +195,11 @@ extension PillLayout {
             drop: drop,
             voice: voiceGlass(of: scene, resting: rest, beside: drop),
             recordingDot: dropInk(geometry(of: .holding).sign, lit: scene.state == .holding, in: drop, of: scene),
-            lock: dropInk(geometry(of: .handsFree).sign, lit: scene.state == .handsFree, in: drop, of: scene),
+            commandSign: dropInk(geometry(of: .commandHolding).sign, lit: scene.state == .commandHolding, in: drop, of: scene),
+            lock: dropInk(geometry(of: .handsFree).sign,
+                          lit: scene.state == .handsFree || scene.state == .commandHandsFree,
+                          in: drop, of: scene),
+            isCommand: scene.state.isCommand,
             marks: marks(of: scene, resting: rest),
             failure: failure(of: scene, resting: rest))
     }
@@ -220,7 +228,8 @@ extension PillLayout {
 
     private func marks(of scene: PillScene, resting rest: PillGeometry) -> [PillMark] {
         let marks = switch scene.state {
-        case .holding, .handsFree: scene.isFlattened ? flattened(rest.bars) : hearing(rest.bars)
+        case .holding, .handsFree, .commandHolding, .commandHandsFree:
+            scene.isFlattened ? flattened(rest.bars) : hearing(rest.bars)
         case .processing: waving(rest.dots)
         case .failed: waving(dots(in: rest.voice)).map(\.stilled)
         }

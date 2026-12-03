@@ -5,10 +5,21 @@ import SwiftUI
 enum PillState: Equatable {
     case holding
     case handsFree
+    case commandHolding
+    case commandHandsFree
     case processing
     case failed(String)
 
-    var isListening: Bool { self == .holding || self == .handsFree }
+    var isListening: Bool {
+        switch self {
+        case .holding, .handsFree, .commandHolding, .commandHandsFree: true
+        case .processing, .failed: false
+        }
+    }
+
+    var isCommand: Bool {
+        self == .commandHolding || self == .commandHandsFree
+    }
 
     var isFailure: Bool {
         if case .failed = self { true } else { false }
@@ -18,6 +29,8 @@ enum PillState: Equatable {
         switch self {
         case .holding: "Grabando"
         case .handsFree: "Grabando en manos libres"
+        case .commandHolding: "Modo comando"
+        case .commandHandsFree: "Modo comando en manos libres"
         case .processing: "Procesando"
         case .failed(let reason): "Error: \(reason)"
         }
@@ -45,6 +58,10 @@ final class GlassPill {
     func showHolding() { show(.holding) }
 
     func showHandsFree() { show(.handsFree) }
+
+    func showCommandHolding() { show(.commandHolding) }
+
+    func showCommandHandsFree() { show(.commandHandsFree) }
 
     func showProcessing() { show(.processing) }
 

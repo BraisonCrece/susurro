@@ -1,15 +1,13 @@
 import AppKit
 
-/// Dictation gestures on the Option keys, hybrid push-to-talk / toggle:
-/// - Hold Right ⌥ and release (≥0.4 s): classic push-to-talk.
-/// - Tap Right ⌥ (<0.4 s, nothing else pressed meanwhile): latch the recording hands-free
-///   until the next tap.
-/// - Tap Left ⌥ while recording: cancel, nothing reaches the network.
-/// Modifiers are used on purpose so no gesture ever types a character into the focused app,
-/// which means no event suppression / event tap is required — everything rides passive
-/// NSEvent monitors.
+/// Tracks the dictation trigger (Right Option), the command trigger (configurable global
+/// shortcut), and the cancel key (Left Option).
+///
+/// Modifiers are used on purpose for dictation so no gesture ever types a character into
+/// the focused app, which means no event suppression / event tap is required — everything
+/// rides passive NSEvent monitors.
 final class HotkeyManager {
-    var onPress: (() -> Void)?
+    var onPress: ((SessionMode) -> Void)?
     var onRelease: (() -> Void)?
     var onLatch: (() -> Void)?
     /// The recording in progress must be discarded without transcribing: either the cancel
@@ -52,6 +50,10 @@ final class HotkeyManager {
         monitors = []
     }
 
+    func commandTrigger(pressed: Bool) {
+        fire(gesture.trigger(mode: .command, pressed: pressed, at: Date()))
+    }
+
     /// The recording ended or was refused outside the gesture (the safety cap, a press
     /// while busy, a microphone that won't start): resolve the phase so the next press
     /// starts fresh instead of acting on stale state.
@@ -62,7 +64,9 @@ final class HotkeyManager {
     private func handleFlags(_ event: NSEvent) {
         switch event.keyCode {
         case triggerKeyCode:
-            fire(gesture.trigger(pressed: event.modifierFlags.rawValue & Self.rightOptionMask != 0, at: Date()))
+            fire(gesture.trigger(mode: .dictation,
+                                 pressed: event.modifierFlags.rawValue & Self.rightOptionMask != 0,
+                                 at: Date()))
         case cancelKeyCode:
             fire(gesture.cancelKey(pressed: event.modifierFlags.rawValue & Self.leftOptionMask != 0))
         default:
@@ -72,7 +76,7 @@ final class HotkeyManager {
 
     private func fire(_ signal: DictationGesture.Signal?) {
         switch signal {
-        case .press: onPress?()
+        case .press(let mode): onPress?(mode)
         case .release: onRelease?()
         case .latch: onLatch?()
         case .cancel: onCancel?()
@@ -82,18 +86,18 @@ final class HotkeyManager {
 }
 
 struct DictationGesture {
-    enum Signal: Equatable { case press, release, latch, cancel }
+    enum Signal: Equatable { case press(SessionMode), release, latch, cancel }
 
     private enum Phase {
         case idle
         /// Trigger physically held, recording. `dirty` flips when any other key or click
-        /// arrives mid-hold: the gesture was a shortcut (⌥2 → "@"), not dictation.
-        case holding(since: Date, dirty: Bool)
+        /// arrives mid-hold on a bare-modifier dictation trigger (⌥2 → "@").
+        case holding(mode: SessionMode, since: Date, dirty: Bool)
         /// A clean tap latched the recording on, hands-free, until the next tap.
-        case latched
+        case latched(mode: SessionMode)
         /// The gesture already resolved (cancel, latched stop, external cap) but the
         /// trigger is still physically down; its release must not fire anything.
-        case draining
+        case draining(mode: SessionMode)
     }
 
     /// Releases under this are a tap (→ latch), over it a push-to-talk (→ process).
@@ -104,22 +108,22 @@ struct DictationGesture {
     private var phase = Phase.idle
     private var cancelDown = false
 
-    mutating func trigger(pressed: Bool, at time: Date) -> Signal? {
+    mutating func trigger(mode: SessionMode = .dictation, pressed: Bool, at time: Date) -> Signal? {
         switch (phase, pressed) {
         case (.idle, true):
-            phase = .holding(since: time, dirty: false)
-            return .press
-        case (.latched, true):
-            // The tap that closes a latched dictation, resolved on key-down for
+            phase = .holding(mode: mode, since: time, dirty: false)
+            return .press(mode)
+        case (.latched(let active), true) where active == mode:
+            // The tap that closes a latched session, resolved on key-down for
             // immediacy; its release is drained.
-            phase = .draining
+            phase = .draining(mode: active)
             return .release
-        case let (.holding(since, dirty), false):
-            return release(heldSince: since, dirty: dirty, at: time)
-        case (.draining, false):
+        case let (.holding(active, since, dirty), false) where active == mode:
+            return release(mode: active, heldSince: since, dirty: dirty, at: time)
+        case (.draining(let active), false) where active == mode:
             phase = .idle
             return nil
-        case (.idle, false), (.latched, false), (.holding, true), (.draining, true):
+        default:
             return nil
         }
     }
@@ -131,8 +135,8 @@ struct DictationGesture {
         // on its own (symbols, shortcuts) stays none of our business.
         guard pressed, !wasDown else { return nil }
         switch phase {
-        case .holding:
-            phase = .draining
+        case .holding(let mode, _, _):
+            phase = .draining(mode: mode)
             return .cancel
         case .latched:
             phase = .idle
@@ -143,25 +147,26 @@ struct DictationGesture {
     }
 
     mutating func noticeOtherInput() {
-        guard case let .holding(since, false) = phase else { return }
-        phase = .holding(since: since, dirty: true)
+        guard case let .holding(.dictation, since, false) = phase else { return }
+        phase = .holding(mode: .dictation, since: since, dirty: true)
     }
 
     mutating func end() {
         switch phase {
         case .latched: phase = .idle
-        case .holding: phase = .draining
+        case .holding(let mode, _, _): phase = .draining(mode: mode)
         case .idle, .draining: break
         }
     }
 
-    private mutating func release(heldSince since: Date, dirty: Bool, at time: Date) -> Signal {
+    private mutating func release(mode: SessionMode, heldSince since: Date, dirty: Bool,
+                                  at time: Date) -> Signal {
         guard !dirty else {
             phase = .idle
             return .cancel
         }
         guard time.timeIntervalSince(since) >= Self.tapThreshold else {
-            phase = .latched
+            phase = .latched(mode: mode)
             return .latch
         }
         phase = .idle

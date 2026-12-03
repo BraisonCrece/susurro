@@ -23,6 +23,7 @@ struct Config {
     /// leaves the machine.
     var useCursorContext: Bool
     var paragraphsInLongDictations: Bool
+    var maxCommandSelectionCharacters: Int? = nil
     /// Terms Whisper tends to misspell (product names, jargon). They bias the transcription
     /// and the refiner enforces their exact spelling.
     var dictionary: [String]
@@ -113,6 +114,7 @@ struct Config {
         var systemPrompt: String?
         var useCursorContext: Bool?
         var paragraphsInLongDictations: Bool?
+        var maxCommandSelectionCharacters: Int?
         var dictionary: [String]?
         var corrections: [String: String]?
         var technicalApps: [String]?
@@ -128,6 +130,7 @@ struct Config {
             systemPrompt: systemPrompt == Self.defaultSystemPrompt ? nil : systemPrompt,
             useCursorContext: useCursorContext ? nil : false,
             paragraphsInLongDictations: paragraphsInLongDictations ? nil : false,
+            maxCommandSelectionCharacters: maxCommandSelectionCharacters.flatMap { $0 > 0 ? $0 : nil },
             dictionary: dictionary.isEmpty ? nil : dictionary,
             corrections: corrections.isEmpty ? nil : corrections,
             technicalApps: technicalApps == Self.defaultTechnicalApps ? nil : technicalApps
@@ -149,6 +152,7 @@ struct Config {
             systemPrompt: stored.systemPrompt ?? defaultSystemPrompt,
             useCursorContext: stored.useCursorContext ?? true,
             paragraphsInLongDictations: stored.paragraphsInLongDictations ?? true,
+            maxCommandSelectionCharacters: stored.maxCommandSelectionCharacters.flatMap { $0 > 0 ? $0 : nil },
             dictionary: stored.dictionary ?? [],
             corrections: stored.corrections ?? [:],
             technicalApps: stored.technicalApps ?? defaultTechnicalApps

@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The last text a dictation delivered, in memory only (nothing persists): the safety
     /// net for "pasted over it" / "the app ate the paste".
     private var lastDictation: String?
+    private var pendingCommandSelection: String?
 
     private func icon(for state: DictationSession.State) -> NSImage? {
         switch state {
@@ -50,8 +51,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Whatever ended (dictation, cancel), leave the engine prepared so the
             // next press starts capturing with less cold-start loss.
             prewarmRecorder()
-        case .holding: pill.showHolding()
-        case .handsFree: pill.showHandsFree()
+        case .holding(.dictation): pill.showHolding()
+        case .handsFree(.dictation): pill.showHandsFree()
+        case .holding(.command): pill.showCommandHolding()
+        case .handsFree(.command): pill.showCommandHandsFree()
         case .processing: pill.showProcessing()
         case .failed(let reason):
             pill.showError(reason)
@@ -72,12 +75,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupStatusItem()
 
         recorder.onLevel = { @Sendable [pill] level in pill.update(level: level) }
-        hotkey.onPress = { [weak self] in self?.send(.press) }
+        hotkey.onPress = { [weak self] mode in self?.send(.press(mode)) }
         hotkey.onRelease = { [weak self] in self?.send(.release) }
         hotkey.onLatch = { [weak self] in self?.send(.latch) }
         hotkey.onCancel = { [weak self] in self?.send(.cancel) }
         hotkey.start()
         listenForRecalls()
+        listenForCommandMode()
         prewarmRecorder()
 
         if onboardingNeeded { showOnboarding() }
@@ -105,6 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(disabled: version.map { "Susurro \($0)" } ?? "Susurro")
         menu.addItem(.separator())
         menu.addItem(disabled: "Mantén ⌥ derecho para dictar; un tap lo deja abierto")
+        menu.addItem(disabled: "⌥⇧Espacio transforma el texto seleccionado (Modo comando)")
         menu.addItem(disabled: "⌥ izquierdo cancela el dictado en curso")
         lastErrorItem.isEnabled = false
         lastErrorItem.isHidden = true
@@ -186,9 +191,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func perform(_ effect: DictationSession.Effect) {
         switch effect {
-        case .startMicrophone: startMicrophone()
+        case .startMicrophone(let mode): startMicrophone(for: mode)
         case .endGesture: hotkey.endGesture()
-        case .stopRecording: process(recorder.stop())
+        case .stopRecording(let mode): process(recorder.stop(), mode: mode)
         case .discardRecording: discardRecording()
         case .paste(let text): paste(text)
         case .present(let state): present(state)
@@ -196,17 +201,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func startMicrophone() {
+    private func startMicrophone(for mode: SessionMode) {
+        pendingCommandSelection = nil
+        if mode == .command {
+            switch SelectionReader.readDirect(maxCharacters: config.maxCommandSelectionCharacters) {
+            case .selected(let text):
+                pendingCommandSelection = text
+            case .none:
+                break
+            case .forbidden:
+                send(.reject("Campo protegido"))
+                return
+            case .tooLong:
+                send(.reject("Selección demasiado larga"))
+                return
+            }
+        }
         do {
             try recorder.start()
-            send(.microphoneStarted)
+            send(.microphoneStarted(mode))
         } catch {
+            pendingCommandSelection = nil
             NSLog("[Susurro] record start failed: \(error)")
             send(.microphoneFailed)
         }
     }
 
     private func discardRecording() {
+        pendingCommandSelection = nil
         recorder.stop()?.removeFile()
         pill.cancel()
     }
@@ -218,7 +240,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func process(_ recording: Recording?) {
+    private func process(_ recording: Recording?, mode: SessionMode) {
+        let directSelection = pendingCommandSelection
+        pendingCommandSelection = nil
+
         guard let recording else {
             send(.nothingCaptured)
             return
@@ -227,8 +252,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             discardSpeechless(recording)
             return
         }
-        send(.speechCaptured)
-        transcribe(recording)
+        switch mode {
+        case .dictation:
+            send(.speechCaptured)
+            transcribe(recording)
+        case .command:
+            if let selection = directSelection {
+                send(.speechCaptured)
+                runCommand(recording, selection: selection)
+            } else {
+                resolveCommandSelectionAndRun(recording)
+            }
+        }
+    }
+
+    private func resolveCommandSelectionAndRun(_ recording: Recording) {
+        let limit = config.maxCommandSelectionCharacters
+        Task { [weak self] in
+            let result = await SelectionReader.readViaClipboard(maxCharacters: limit)
+            guard let self else {
+                recording.removeFile()
+                return
+            }
+            guard self.isRecordingCommand else {
+                recording.removeFile()
+                return
+            }
+            switch result {
+            case .selected(let selection):
+                self.send(.speechCaptured)
+                self.runCommand(recording, selection: selection)
+            case .none:
+                recording.removeFile()
+                self.send(.reject("Selecciona texto primero"))
+            case .forbidden:
+                recording.removeFile()
+                self.send(.reject("Campo protegido"))
+            case .tooLong:
+                recording.removeFile()
+                self.send(.reject("Selección demasiado larga"))
+            }
+        }
+    }
+
+    private var isRecordingCommand: Bool {
+        session.state == .holding(.command) || session.state == .handsFree(.command)
     }
 
     private func discardSpeechless(_ recording: Recording) {
@@ -248,6 +316,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             let outcome = await pipeline.run(recording: recording, context: focus.textBeforeCaret,
                                              technical: technical, field: focus.field)
+            await MainActor.run { self.finish(with: outcome) }
+        }
+    }
+
+    private func runCommand(_ recording: Recording, selection: String) {
+        let pipeline = DictationPipeline(config: config)
+        Task {
+            let outcome = await pipeline.runCommand(recording: recording, selection: selection)
             await MainActor.run { self.finish(with: outcome) }
         }
     }
@@ -310,6 +386,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { [weak self] in
             for await _ in KeyboardShortcuts.events(.keyUp, for: .pasteLastDictation) {
                 self?.recallLastDictation()
+            }
+        }
+    }
+
+    private func listenForCommandMode() {
+        Task { [weak self] in
+            for await _ in KeyboardShortcuts.events(.keyDown, for: .commandMode) {
+                self?.hotkey.commandTrigger(pressed: true)
+            }
+        }
+        Task { [weak self] in
+            for await _ in KeyboardShortcuts.events(.keyUp, for: .commandMode) {
+                self?.hotkey.commandTrigger(pressed: false)
             }
         }
     }

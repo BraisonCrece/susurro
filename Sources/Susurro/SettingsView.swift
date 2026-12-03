@@ -18,6 +18,8 @@ struct SettingsView: View {
     @State private var paragraphsInLongDictations: Bool
     @State private var dictionary: [String]
     @State private var pasteShortcut: KeyboardShortcuts.Shortcut?
+    @State private var commandShortcut: KeyboardShortcuts.Shortcut?
+    @State private var maxCommandSelection: String
     @State private var newTerm = ""
     @State private var selectedTerm: String?
 
@@ -37,6 +39,8 @@ struct SettingsView: View {
         _paragraphsInLongDictations = State(initialValue: initial.paragraphsInLongDictations)
         _dictionary = State(initialValue: initial.dictionary)
         _pasteShortcut = State(initialValue: KeyboardShortcuts.getShortcut(for: .pasteLastDictation))
+        _commandShortcut = State(initialValue: KeyboardShortcuts.getShortcut(for: .commandMode))
+        _maxCommandSelection = State(initialValue: initial.maxCommandSelectionCharacters.map(String.init) ?? "")
     }
 
     var body: some View {
@@ -134,6 +138,13 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section {
+                KeyboardShortcuts.Recorder("Modo comando", shortcut: $commandShortcut)
+            } footer: {
+                Text("Transforma el texto seleccionado con tu voz. Mantén pulsado o haz un toque para manos libres; ⌥ izquierdo cancela.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
                 KeyboardShortcuts.Recorder("Pegar último dictado", shortcut: $pasteShortcut)
             } footer: {
                 Text("Pega lo último que dictaste donde esté el cursor y lo deja en el portapapeles, por si se perdió porque ningún campo tenía el foco.")
@@ -185,6 +196,15 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
+            Section {
+                TextField("Límite de selección (caracteres)", text: $maxCommandSelection, prompt: Text("Sin límite"))
+            } header: {
+                Text("Modo comando")
+            } footer: {
+                Text("Déjalo vacío para no limitar el tamaño del texto seleccionado.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
     }
@@ -216,6 +236,7 @@ struct SettingsView: View {
 
     private func save() {
         KeyboardShortcuts.setShortcut(pasteShortcut, for: .pasteLastDictation)
+        KeyboardShortcuts.setShortcut(commandShortcut, for: .commandMode)
         var config = initial
         config.groqApiKey = trimmedKey
         config.languages = languages
@@ -223,8 +244,15 @@ struct SettingsView: View {
         config.cleanupModel = cleanupModel
         config.useCursorContext = useCursorContext
         config.paragraphsInLongDictations = paragraphsInLongDictations
+        config.maxCommandSelectionCharacters = parsedMaxCommandSelection
         config.dictionary = dictionary
         onSave(config)
+    }
+
+    private var parsedMaxCommandSelection: Int? {
+        let trimmed = maxCommandSelection.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value = Int(trimmed), value > 0 else { return nil }
+        return value
     }
 }
 
