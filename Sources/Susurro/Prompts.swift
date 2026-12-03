@@ -45,12 +45,16 @@ enum PromptBuilder {
 
     static let paragraphsBlock = """
     Long dictation: lay it out for reading.
-    - Split run-on speech into complete sentences, using punctuation only.
-    - Start a new paragraph, separated by one blank line, where the speaker moves on to a \
-    new idea. A paragraph usually holds 2–4 sentences; a text about a single idea stays one \
-    paragraph.
+    - Split run-on speech into complete sentences, using punctuation only. Sentences of one \
+    paragraph follow each other on the same line.
+    - Start a new paragraph, separated by one blank line, at each change of idea or topic. \
+    Spoken transitions often mark one ("lo segundo", "aparte de eso", "por otro lado", "por \
+    cierto", "second", "after that", "finally"). A paragraph holds 2–4 sentences; only a text \
+    about a single idea stays one paragraph.
+    - A spoken enumeration still becomes the list described above: its intro line and one \
+    item per line, kept together as one paragraph.
     - Never add, drop, reorder or reword words for the layout.
-    - No headings or markdown. Spoken enumerations still follow the list rule.
+    - No headings, markdown or trailing spaces.
     - Never begin or end the output with a line break. When an existing text is given \
     below, the output continues it.
     """
