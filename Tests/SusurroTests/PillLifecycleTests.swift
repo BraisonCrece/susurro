@@ -270,6 +270,57 @@ final class PillLifecycleTests: XCTestCase {
         XCTAssertEqual(pill.lifecycle.handle(.displayChanged), [])
     }
 
+    func testAPillWhoseScreenWasUnpluggedWhileLeavingComesBackOnAScreenThatExists() {
+        for (moment, phase) in [(0.04, PillLifecycle.Phase.leaving), (0.2, .dissolving), (0.45, .dissolved)] {
+            var pill = StagedPill.showing(.holding, removalLatency: 0.3)
+            pill.send(.hide)
+            pill.wait(moment)
+            XCTAssertEqual(pill.lifecycle.phase, phase)
+            pill.unplugItsScreen()
+            pill.send(.displayChanged)
+            pill.send(.show(.holding))
+            pill.wait(2)
+            XCTAssertTrue(pill.isOnAScreen, "unplugged while \(phase)")
+        }
+    }
+
+    func testAPillWaitingForItsGlassToFadeWhenItsScreenIsUnpluggedBudsOnAScreenThatExists() {
+        var pill = StagedPill.showing(.holding)
+        pill.send(.hide)
+        pill.wait(0.2)
+        pill.send(.show(.handsFree))
+        pill.unplugItsScreen()
+        pill.send(.displayChanged)
+        pill.wait(2)
+        XCTAssertEqual(pill.lifecycle.phase, .shown(.handsFree))
+        XCTAssertTrue(pill.isOnAScreen)
+    }
+
+    func testEveryRevealChecksItsScreenEvenWhenTheDisplayNoticeNeverArrived() {
+        var pill = StagedPill.showing(.holding)
+        pill.unplugItsScreen()
+        pill.send(.show(.processing))
+        XCTAssertTrue(pill.isOnAScreen)
+    }
+
+    func testRevealsKeepThePillOnItsScreenWhileThatScreenExists() {
+        var pill = StagedPill.showing(.holding)
+        for state in [PillState.handsFree, .processing, failure] {
+            pill.send(.show(state))
+            pill.wait(0.5)
+        }
+        pill.send(.hide)
+        pill.wait(0.04)
+        pill.send(.show(.holding))
+        pill.wait(0.2)
+        pill.send(.hide)
+        pill.wait(0.2)
+        pill.send(.show(.holding))
+        pill.wait(2)
+        XCTAssertEqual(pill.placements, 1)
+        XCTAssertTrue(pill.isOnAScreen)
+    }
+
     func testOnlyAPillThatShowsHoldingOrHandsFreeHearsTheVoice() {
         for (state, hears) in [(PillState.holding, true), (.handsFree, true), (.processing, false), (failure, false)] {
             XCTAssertEqual(StagedPill.showing(state).lifecycle.isListening, hears, "\(state)")
@@ -305,6 +356,7 @@ private struct StagedPill {
     var lifecycle = PillLifecycle()
     private(set) var now: TimeInterval = 0
     private(set) var isOrderedIn = false
+    private(set) var isOnAScreen = true
     private(set) var placements = 0
     private(set) var orderOuts = 0
     private(set) var dissolves = 0
@@ -330,6 +382,10 @@ private struct StagedPill {
         lifecycle.handle(event).forEach { perform($0) }
     }
 
+    mutating func unplugItsScreen() {
+        isOnAScreen = false
+    }
+
     mutating func wait(_ seconds: TimeInterval) {
         let end = now + seconds
         while let next = wakes.min(by: { ($0.at, $0.order) < ($1.at, $1.order) }), next.at <= end {
@@ -342,8 +398,8 @@ private struct StagedPill {
 
     private mutating func perform(_ effect: PillLifecycle.Effect) {
         switch effect {
-        case .placeUnderTheMouse: placements += 1
-        case .keepOnItsScreen: break
+        case .placeUnderTheMouse: placeUnderTheMouse()
+        case .keepOnItsScreen: if !isOnAScreen { placeUnderTheMouse() }
         case .orderFront: isOrderedIn = true
         case .announce(let state): announcements.append(state)
         case .animate(let next, _): scene = next
@@ -353,6 +409,11 @@ private struct StagedPill {
             isOrderedIn = false
             orderOuts += 1
         }
+    }
+
+    private mutating func placeUnderTheMouse() {
+        placements += 1
+        isOnAScreen = true
     }
 
     private mutating func dissolve(on curve: PillCurve, for request: Int) {

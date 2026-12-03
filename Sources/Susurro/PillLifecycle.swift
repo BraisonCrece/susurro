@@ -46,11 +46,10 @@ struct PillLifecycle {
     mutating func handle(_ event: Event) -> [Effect] {
         guard isCurrent(event) else { return [] }
         return switch (event, phase) {
-        case (.show(let state), .hidden):
-            [.placeUnderTheMouse] + reveal(state)
         case (.show(let state), .shown(let shown)) where state == shown:
             []
-        case (.show(let state), .shown), (.show(let state), .leaving), (.show(let state), .dissolved):
+        case (.show(let state), .hidden), (.show(let state), .shown), (.show(let state), .leaving),
+             (.show(let state), .dissolved):
             reveal(state)
         case (.show(let state), .dissolving), (.show(let state), .awaiting):
             postpone(state)
@@ -86,9 +85,14 @@ struct PillLifecycle {
         PillChoreography(reducesMotion: reducesMotion)
     }
 
+    private var placement: Effect {
+        phase == .hidden ? .placeUnderTheMouse : .keepOnItsScreen
+    }
+
     private mutating func reveal(_ state: PillState) -> [Effect] {
+        let arrival = [placement, .orderFront, .announce(state)]
         phase = .shown(state)
-        return [.orderFront, .announce(state)] + perform(choreography.show(state, over: scene))
+        return arrival + perform(choreography.show(state, over: scene))
     }
 
     private mutating func leave(_ beats: [PillBeat]) -> [Effect] {

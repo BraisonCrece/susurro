@@ -5,23 +5,6 @@ import Sparkle
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private enum State: Equatable {
-        case idle
-        case holding
-        case handsFree
-        case processing
-        case failed(String)
-
-        var isRecording: Bool { self == .holding || self == .handsFree }
-
-        var acceptsNewDictation: Bool {
-            switch self {
-            case .idle, .failed: true
-            case .holding, .handsFree, .processing: false
-            }
-        }
-    }
-
     private var statusItem: NSStatusItem!
     private let recorder = AudioRecorder()
     private let hotkey = HotkeyManager()
@@ -29,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = SettingsWindowController()
     private let onboarding = OnboardingWindowController()
     private var config = Config.load()
+    private var session = DictationSession()
 
     /// Sparkle only works inside an .app bundle; in development runs (`swift build` + bare
     /// binary) it stays unstarted and its menu item is a no-op.
@@ -49,19 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// net for "pasted over it" / "the app ate the paste".
     private var lastDictation: String?
 
-    /// Single source of truth for the dictation pipeline. Driving the menu-bar icon and the
-    /// pill from here keeps them in sync, and makes stray hotkey events (like a tap while
-    /// a previous dictation is still processing) harmless no-ops.
-    private var state: State = .idle {
-        didSet {
-            guard state != oldValue else { return }
-            errorDismissal?.invalidate()
-            statusItem.button?.image = icon(for: state)
-            present(state)
-        }
-    }
-
-    private func icon(for state: State) -> NSImage? {
+    private func icon(for state: DictationSession.State) -> NSImage? {
         switch state {
         case .holding, .handsFree: recordingIcon
         case .failed: errorIcon
@@ -69,7 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func present(_ state: State) {
+    private func present(_ state: DictationSession.State) {
+        statusItem.button?.image = icon(for: state)
         switch state {
         case .idle:
             pill.hide()
@@ -82,16 +55,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .failed(let reason):
             pill.showError(reason)
             prewarmRecorder()
-            dismissError(after: Self.errorDisplayDuration)
-        }
-    }
-
-    private static let errorDisplayDuration: TimeInterval = 2.4
-    private var errorDismissal: Timer?
-
-    private func dismissError(after delay: TimeInterval) {
-        errorDismissal = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.state = .idle }
         }
     }
 
@@ -108,10 +71,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupStatusItem()
 
         recorder.onLevel = { @Sendable [pill] level in pill.update(level: level) }
-        hotkey.onPress = { [weak self] in self?.startRecording() }
-        hotkey.onRelease = { [weak self] in self?.stopAndProcess() }
-        hotkey.onLatch = { [weak self] in self?.latchRecording() }
-        hotkey.onCancel = { [weak self] in self?.cancelRecording() }
+        hotkey.onPress = { [weak self] in self?.send(.press) }
+        hotkey.onRelease = { [weak self] in self?.send(.release) }
+        hotkey.onLatch = { [weak self] in self?.send(.latch) }
+        hotkey.onCancel = { [weak self] in self?.send(.cancel) }
         hotkey.start()
         prewarmRecorder()
 
@@ -206,67 +169,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Recording pipeline
 
-    /// No recording runs unbounded: a latched dictation the user forgot (or a wedged key)
-    /// would keep the mic hot and grow past what Groq accepts (~25 MB ≈ 13 min of 16 kHz
-    /// WAV). Five minutes of single-breath dictation is beyond any real use.
-    private static let maxRecordingDuration: TimeInterval = 300
-    private var recordingCap: Timer?
+    private func send(_ event: DictationSession.Event) {
+        for effect in session.handle(event) { perform(effect) }
+    }
 
-    private func startRecording() {
-        guard state.acceptsNewDictation else {
-            hotkey.endGesture()
-            return
+    private func send(_ event: DictationSession.Event, after delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            MainActor.assumeIsolated { self?.send(event) }
         }
+    }
+
+    private func perform(_ effect: DictationSession.Effect) {
+        switch effect {
+        case .startMicrophone: startMicrophone()
+        case .endGesture: hotkey.endGesture()
+        case .stopRecording: process(recorder.stop())
+        case .discardRecording: discardRecording()
+        case .present(let state): present(state)
+        case .wake(let event, let delay): send(event, after: delay)
+        }
+    }
+
+    private func startMicrophone() {
         do {
             try recorder.start()
-            state = .holding
-            recordingCap = Timer.scheduledTimer(withTimeInterval: Self.maxRecordingDuration,
-                                                repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated { self?.endCappedRecording() }
-            }
+            send(.microphoneStarted)
         } catch {
             NSLog("[Susurro] record start failed: \(error)")
-            hotkey.endGesture()
+            send(.microphoneFailed)
         }
     }
 
-    private func latchRecording() {
-        guard state == .holding else { return }
-        state = .handsFree
-    }
-
-    private func endCappedRecording() {
-        guard state.isRecording else { return }
-        hotkey.endGesture()
-        stopAndProcess()
-    }
-
-    /// The user regretted the dictation mid-recording (or it was a shortcut all along):
-    /// throw the audio away, nothing reaches the network.
-    private func cancelRecording() {
-        guard state.isRecording else { return }
-        recordingCap?.invalidate()
+    private func discardRecording() {
         recorder.stop()?.removeFile()
         pill.cancel()
-        state = .idle
     }
 
-    private func stopAndProcess() {
-        guard state.isRecording else { return }
-        recordingCap?.invalidate()
-        guard let recording = recorder.stop() else {
-            state = .idle
+    private func process(_ recording: Recording?) {
+        guard let recording else {
+            send(.nothingCaptured)
             return
         }
         guard recording.hasSpeech else {
-            NSLog("[Susurro] discarded speechless recording (%.2fs, peak %.4f, active %.2fs)",
-                  recording.duration, recording.peakLevel, recording.activeDuration)
-            recording.removeFile()
-            state = .idle
+            discardSpeechless(recording)
             return
         }
-        state = .processing
+        send(.speechCaptured)
+        transcribe(recording)
+    }
 
+    private func discardSpeechless(_ recording: Recording) {
+        NSLog("[Susurro] discarded speechless recording (%.2fs, peak %.4f, active %.2fs)",
+              recording.duration, recording.peakLevel, recording.activeDuration)
+        recording.removeFile()
+        send(.nothingCaptured)
+    }
+
+    private func transcribe(_ recording: Recording) {
         let pipeline = DictationPipeline(config: config)
         // Captured now, while the caret is still where the text will land.
         let context = config.useCursorContext ? FocusContext.textBeforeCaret() : nil
@@ -282,7 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The only place a dictation outcome becomes UI.
     @MainActor
     private func finish(with outcome: DictationOutcome) {
-        state = Self.state(after: outcome)
+        send(Self.event(after: outcome))
         switch outcome {
         case .injected(let text):
             lastDictation = text
@@ -304,8 +263,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private static func state(after outcome: DictationOutcome) -> State {
-        guard case .failed(let error) = outcome else { return .idle }
+    private static func event(after outcome: DictationOutcome) -> DictationSession.Event {
+        guard case .failed(let error) = outcome else { return .finished }
         return .failed(describe(error))
     }
 
