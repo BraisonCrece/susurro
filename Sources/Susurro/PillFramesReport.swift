@@ -35,9 +35,10 @@ extension PillFrames {
             let marks = Mark.parse(csv: try String(contentsOf: folder.appending(path: marksFile), encoding: .utf8))
             let reference = try backdropFrame(among: frameTimes, before: marks)
             let measurements = try measure(frameTimes, against: reference)
+            let settled = measurements.filter { $0.ms >= reference }
             let transitions = marks.map { Transition(mark: $0, frameTimes: $0.frames(in: frameTimes)) }
             let summary = Summary(reference: reference, frameTimes: frameTimes, marks: marks,
-                                  transitions: transitions, findings: findings(in: measurements)).text
+                                  transitions: transitions, findings: findings(in: settled)).text
             try save(Measurement.csv(measurements), as: "metrics.csv")
             try save(summary, as: "report.txt")
             try save(videoTimeline(of: frameTimes), as: "run.ffconcat")
@@ -64,7 +65,7 @@ extension PillFrames {
             return try frameTimes.map { ms in
                 let frame = try Bitmap(contentsOf: frameFile(at: ms))
                 guard frame.rgba.count == backdrop.rgba.count else { throw Failure("frame \(ms) differs in size from the backdrop") }
-                return Measurement(ms: ms, box: frame.boxOfChanges(since: backdrop))
+                return Measurement(ms: ms, box: frame.boxOfChanges(since: backdrop), strength: frame.strengthOfChanges(since: backdrop))
             }
         }
 

@@ -50,6 +50,8 @@ extension PillFrames {
         private static let leadIn: TimeInterval = 0.5
         private static let settle: TimeInterval = 1
         private static let interruption: TimeInterval = 0.12
+        private static let leavingInterruption: TimeInterval = 0.14
+        private static let dissolvingInterruption: TimeInterval = 0.3
 
         private static let steps = [
             Step(transition: "appear-hold", change: .enter(.hold)),
@@ -65,6 +67,10 @@ extension PillFrames {
             Step(transition: "appear-hold", change: .enter(.hold)),
             Step(transition: "hold-processing", change: .enter(.processing), dwell: interruption),
             Step(transition: "processing-hold", change: .enter(.hold)),
+            Step(transition: "hold-cancel", change: .enter(.cancel), dwell: leavingInterruption),
+            Step(transition: "appear-hold", change: .enter(.hold)),
+            Step(transition: "hold-cancel", change: .enter(.cancel), dwell: dissolvingInterruption),
+            Step(transition: "appear-hold", change: .enter(.hold)),
             Step(transition: "hold-hide", change: .hide),
         ]
 

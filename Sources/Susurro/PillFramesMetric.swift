@@ -5,7 +5,8 @@ import ImageIO
 import UniformTypeIdentifiers
 
 extension PillFrames {
-    static let noise: UInt8 = 8
+    static let noise = 8
+    static let cutStrength = 4 * noise
     static let jumpTolerance = 2.0
     static let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
@@ -35,15 +36,16 @@ extension PillFrames {
     struct Measurement {
         let ms: Int
         let box: Box?
+        var strength = 0
 
         static func csv(_ measurements: [Measurement]) -> String {
-            (["ms,minX,maxX,minY,maxY,width,height,centerX,centerY"] + measurements.map(\.csvRow)).map { $0 + "\n" }.joined()
+            (["ms,minX,maxX,minY,maxY,width,height,centerX,centerY,strength"] + measurements.map(\.csvRow)).map { $0 + "\n" }.joined()
         }
 
         var csvRow: String {
             let values = box.map { [$0.minX, $0.maxX, $0.minY, $0.maxY, $0.width, $0.height, $0.centerX, $0.centerY] }
             let fields = values?.map { String(format: "%.2f", $0) } ?? Array(repeating: "", count: 8)
-            return ([String(ms)] + fields).joined(separator: ",")
+            return ([String(ms)] + fields + [String(strength)]).joined(separator: ",")
         }
     }
 }
@@ -67,6 +69,10 @@ extension PillFrames {
             self.init(width: png.image.width, height: png.image.height, scale: png.scale, rgba: Self.pixels(of: png.image))
         }
 
+        func strengthOfChanges(since reference: Bitmap) -> Int {
+            (0..<height).filter { !matches(reference, along: $0) }.map { strongestChange(from: reference, along: $0) }.max() ?? 0
+        }
+
         func boxOfChanges(since reference: Bitmap) -> Box? {
             var bounds = PixelBounds()
             for row in 0..<height where !matches(reference, along: row) {
@@ -87,8 +93,17 @@ extension PillFrames {
         }
 
         private func differs(from reference: Bitmap, at row: Int, column: Int) -> Bool {
-            let pixel = (row * width + column) * 4
-            return (pixel..<pixel + 3).contains { abs(Int(rgba[$0]) - Int(reference.rgba[$0])) > noise }
+            change(from: reference, at: (row * width + column) * 4) > noise
+        }
+
+        private func strongestChange(from reference: Bitmap, along row: Int) -> Int {
+            stride(from: row * width * 4, to: (row + 1) * width * 4, by: 4).reduce(0) { strongest, pixel in
+                max(strongest, change(from: reference, at: pixel))
+            }
+        }
+
+        private func change(from reference: Bitmap, at pixel: Int) -> Int {
+            (pixel..<pixel + 3).map { abs(Int(rgba[$0]) - Int(reference.rgba[$0])) }.max() ?? 0
         }
 
         private static func pixels(of image: CGImage) -> [UInt8] {
@@ -158,7 +173,8 @@ extension PillFrames {
     static func findings(in measurements: [Measurement], tolerance: Double = jumpTolerance) -> [Finding] {
         let jumpsPerMetric = Box.metrics.map { jumps(of: $0.value, in: measurements) }
         return measurements.indices.compactMap { index in
-            let note = flicker(at: index, in: measurements) ?? jump(at: index, among: jumpsPerMetric, beyond: tolerance)
+            let note = flicker(at: index, in: measurements) ?? cut(at: index, in: measurements)
+                ?? jump(at: index, among: jumpsPerMetric, beyond: tolerance).map { $0 + strength(of: measurements[index]) }
             return note.map { Finding(ms: measurements[index].ms, note: $0) }
         }
     }
@@ -170,6 +186,15 @@ extension PillFrames {
         case (nil, .some, nil): return "the pill shows for a single frame"
         default: return nil
         }
+    }
+
+    private static func strength(of measurement: Measurement) -> String {
+        measurement.strength > 0 ? " at strength \(measurement.strength)" : ""
+    }
+
+    private static func cut(at index: Int, in measurements: [Measurement]) -> String? {
+        guard index > 0, measurements[index].box == nil, measurements[index - 1].strength > cutStrength else { return nil }
+        return "the pill cuts out from strength \(measurements[index - 1].strength)"
     }
 
     private static func jump(at index: Int, among jumpsPerMetric: [[Double]], beyond tolerance: Double) -> String? {
@@ -191,10 +216,18 @@ extension PillFrames {
             measurement.box.map { (ms: Double(measurement.ms), value: $0[keyPath: value]) }
         }
         guard samples.count == 4 else { return nil }
-        let rates = zip(samples, samples.dropFirst()).map { ($1.value - $0.value) / ($1.ms - $0.ms) }
+        let pairs = zip(samples, samples.dropFirst())
+        let steps = pairs.map { $1.value - $0.value }
         let elapsed = samples[2].ms - samples[1].ms
-        let againstBefore = (rates[1] - rates[0]) * elapsed
-        let againstAfter = (rates[1] - rates[2]) * elapsed
+        let stepsInTime = pairs.map { ($1.value - $0.value) / ($1.ms - $0.ms) * elapsed }
+        guard let againstTime = spike(among: stepsInTime), let againstFrames = spike(among: steps) else { return nil }
+        return abs(againstTime) < abs(againstFrames) ? againstTime : againstFrames
+    }
+
+    private static func spike(among steps: [Double]) -> Double? {
+        let againstBefore = steps[1] - steps[0]
+        let againstAfter = steps[1] - steps[2]
+        guard againstBefore * againstAfter > 0 else { return nil }
         return abs(againstBefore) < abs(againstAfter) ? againstBefore : againstAfter
     }
 }

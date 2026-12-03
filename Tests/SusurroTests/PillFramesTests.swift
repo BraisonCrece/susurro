@@ -9,18 +9,22 @@ final class PillFramesScriptTests: XCTestCase {
             "05-error-hide",
             "06-appear-hold", "07-hold-processing", "08-processing-hide",
             "09-appear-hold", "10-hold-cancel",
-            "11-appear-hold", "12-hold-processing", "13-processing-hold", "14-hold-hide",
+            "11-appear-hold", "12-hold-processing", "13-processing-hold",
+            "14-hold-cancel", "15-appear-hold",
+            "16-hold-cancel", "17-appear-hold", "18-hold-hide",
         ])
     }
 
-    func testEachChangeSettlesForAboutASecondExceptTheInterruption() {
+    func testEachChangeSettlesForAboutASecondExceptTheInterruptions() {
         let cues = PillFrames.Script.cues
-        let pauses = zip(cues, cues.dropFirst()).map { ($0.mark, ($1.at - $0.at)) }
-        for (mark, pause) in pauses where mark != "12-hold-processing" {
+        let pauses = Dictionary(uniqueKeysWithValues: zip(cues, cues.dropFirst()).map { ($0.mark, $1.at - $0.at) })
+        let interruptions = ["12-hold-processing": 0.12, "14-hold-cancel": 0.14, "16-hold-cancel": 0.3]
+        for (mark, pause) in pauses where interruptions[mark] == nil {
             XCTAssert((0.9...1.2).contains(pause), "\(mark) settles for \(pause) s")
         }
-        let interruption = pauses.first { $0.0 == "12-hold-processing" }?.1 ?? 0
-        XCTAssertEqual(interruption, 0.12, accuracy: 1e-9)
+        for (mark, pause) in interruptions {
+            XCTAssertEqual(pauses[mark] ?? 0, pause, accuracy: 1e-9, mark)
+        }
     }
 
     func testTheBareBackdropShowsBeforeTheFirstChange() {
@@ -116,11 +120,18 @@ final class PillFramesMetricTests: XCTestCase {
         XCTAssertNil(frame.boxOfChanges(since: backdrop))
     }
 
+    func testTheStrengthIsTheLargestChangeOfAnyChannelAgainstTheBackdrop() {
+        let backdrop = bitmap(width: 8, height: 6)
+        let frame = backdrop.painting([(column: 2, row: 1)], gray: 200).painting([(column: 6, row: 4)], gray: 90)
+        XCTAssertEqual(frame.strengthOfChanges(since: backdrop), 165)
+        XCTAssertEqual(backdrop.strengthOfChanges(since: backdrop), 0)
+    }
+
     func testABoxMeasuresItsSizeAndCenterInPoints() {
         let box = PillFrames.Box(minX: 104, maxX: 216, minY: 30, maxY: 66)
         XCTAssertEqual([box.width, box.height, box.centerX, box.centerY], [112, 36, 160, 48])
-        XCTAssertEqual(PillFrames.Measurement(ms: 512, box: box).csvRow, "512,104.00,216.00,30.00,66.00,112.00,36.00,160.00,48.00")
-        XCTAssertEqual(PillFrames.Measurement(ms: 512, box: nil).csvRow, "512,,,,,,,,")
+        XCTAssertEqual(PillFrames.Measurement(ms: 512, box: box, strength: 184).csvRow, "512,104.00,216.00,30.00,66.00,112.00,36.00,160.00,48.00,184")
+        XCTAssertEqual(PillFrames.Measurement(ms: 512, box: nil, strength: 6).csvRow, "512,,,,,,,,,6")
     }
 
     func testAFrameKeepsItsPixelsAndRetinaScaleThroughItsPNG() throws {
@@ -160,6 +171,36 @@ final class PillFramesJumpTests: XCTestCase {
         ])
     }
 
+    func testALongSpringThatAcceleratesAcrossAWideMorphRaisesNothing() {
+        let stiffness = 2 * Double.pi / 0.4
+        let widths = (0...30).map { frame in 52 + 137 * settled(after: stiffness * Double(frame) * 0.017) }
+        XCTAssertEqual(PillFrames.findings(in: frames(widths: widths)), [])
+    }
+
+    func testEvenStepsShownAtJitteryMomentsRaiseNothing() {
+        let measurements = [0, 25, 33, 67, 75, 100, 108, 133, 141].enumerated().map { index, ms in
+            PillFrames.Measurement(ms: ms, box: PillFrames.Box(minX: 0, maxX: 100 - 4 * Double(index), minY: 0, maxY: 36))
+        }
+        XCTAssertEqual(PillFrames.findings(in: measurements), [])
+    }
+
+    func testAFadeThatThinsOutIntoTheBackdropRaisesNothing() {
+        let strengths = [184, 150, 110, 80, 56, 38, 25, 16, 11, 9, 6, 4]
+        XCTAssertEqual(PillFrames.findings(in: fading(through: strengths)), [])
+    }
+
+    func testAPillThatCutsOutWhileStillStrongIsFlagged() {
+        let findings = PillFrames.findings(in: fading(through: [184, 150, 110, 80, 0, 0]))
+        XCTAssertEqual(findings, [PillFrames.Finding(ms: 68, note: "the pill cuts out from strength 80")])
+    }
+
+    func testAJumpTellsHowStronglyThePillShowedOnItsFrame() {
+        let measurements = [137.0, 137, 137, 66, 66, 66].enumerated().map { index, width in
+            PillFrames.Measurement(ms: index * 17, box: PillFrames.Box(minX: 0, maxX: width, minY: 30, maxY: 66), strength: 82)
+        }
+        XCTAssertEqual(PillFrames.findings(in: measurements), [PillFrames.Finding(ms: 51, note: "jumps: width -71.0 pt, center x -35.5 pt at strength 82")])
+    }
+
     func testASteadyMotionCapturedAtUnevenIntervalsRaisesNothing() {
         let measurements = [(0, 100.0), (17, 103.4), (50, 110.0), (67, 113.4), (100, 120.0)].map { ms, width in
             PillFrames.Measurement(ms: ms, box: PillFrames.Box(minX: 0, maxX: width, minY: 0, maxY: 36))
@@ -183,6 +224,13 @@ final class PillFramesJumpTests: XCTestCase {
 
     private func settled(after phase: Double) -> Double {
         1 - (1 + phase) * exp(-phase)
+    }
+
+    private func fading(through strengths: [Int]) -> [PillFrames.Measurement] {
+        strengths.enumerated().map { index, strength in
+            let box = strength > PillFrames.noise ? PillFrames.Box(minX: 114, maxX: 206, minY: 32, maxY: 64) : nil
+            return PillFrames.Measurement(ms: index * 17, box: box, strength: strength)
+        }
     }
 
     private func frames(widths: [Double]) -> [PillFrames.Measurement] {
