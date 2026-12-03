@@ -52,8 +52,9 @@ final class HotkeyManager {
         monitors = []
     }
 
-    /// The recording ended outside the gesture (the safety cap in AppDelegate): resolve
-    /// the phase so the next press starts fresh instead of acting on stale state.
+    /// The recording ended or was refused outside the gesture (the safety cap, a press
+    /// while busy, a microphone that won't start): resolve the phase so the next press
+    /// starts fresh instead of acting on stale state.
     func endGesture() {
         gesture.end()
     }
