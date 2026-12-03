@@ -117,7 +117,7 @@ Accessibility list (TCC sometimes caches the grant of a previous version).
 
 ## Development
 
-Requirements: macOS 13+, a Swift toolchain (Xcode or Command Line Tools).
+Requirements: macOS 26+, a Swift toolchain with the macOS 26 SDK (Xcode 26 or its Command Line Tools).
 
 ```sh
 ./build-app.sh                    # builds, bundles and signs Susurro.app

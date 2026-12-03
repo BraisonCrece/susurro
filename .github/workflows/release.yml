@@ -12,6 +12,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
+      - name: Use Xcode 26 (macOS 26 SDK)
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
 
       - name: Import signing certificate
         env:
