@@ -1,9 +1,11 @@
 import AVFoundation
 
-/// A finished capture: the WAV on disk plus the signal stats the app uses to discard
-/// recordings that contain no speech (Whisper hallucinates phrases on silent audio).
+/// A finished capture: the WAV on disk, trimmed to the span with speech, plus the signal
+/// stats of the whole take the app uses to discard recordings that contain no speech
+/// (Whisper hallucinates phrases on silent audio).
 struct Recording {
     let fileURL: URL
+    /// Length of the whole take as captured, before trimming.
     let duration: TimeInterval
     /// Loudest per-buffer RMS seen during the capture, linear 0…1.
     let peakLevel: Float
@@ -14,7 +16,7 @@ struct Recording {
 
 extension Recording {
     private static let minDuration: TimeInterval = 0.4
-    private static let minPeakLevel: Float = 0.006 // ≈ −45 dB
+    private static let minPeakLevel = Loudness.speechThreshold
     private static let minActiveDuration: TimeInterval = 0.2
 
     /// Below any of these thresholds there was no speech — an accidental tap, room noise
@@ -33,7 +35,8 @@ extension Recording {
 }
 
 /// Captures the microphone and resamples to 16 kHz mono 16-bit PCM (the sweet spot for
-/// speech APIs: tiny payloads, no quality loss for ASR). Writes a WAV file on stop.
+/// speech APIs: tiny payloads, no quality loss for ASR). On stop, writes the span with
+/// speech as a WAV file.
 final class AudioRecorder {
     enum RecorderError: Error { case noInput, unsupportedFormat }
 
@@ -45,10 +48,7 @@ final class AudioRecorder {
                                              sampleRate: 16000,
                                              channels: 1,
                                              interleaved: true)!
-    /// Linear RMS ≈ −45 dB: quieter buffers count as room noise, not speech.
-    private let speechThreshold: Float = 0.006
-
-    private var pcmData = Data()
+    private var samples: [Int16] = []
     private var peakRMS: Float = 0
     private var activeSamples = 0
     private let lock = NSLock()
@@ -87,7 +87,7 @@ final class AudioRecorder {
 
     func start() throws {
         guard !isRecording else { return }
-        lock.lock(); pcmData.removeAll(keepingCapacity: true); peakRMS = 0; activeSamples = 0; lock.unlock()
+        lock.lock(); samples.removeAll(keepingCapacity: true); peakRMS = 0; activeSamples = 0; lock.unlock()
 
         let input = engine.inputNode
         var inputFormat = input.inputFormat(forBus: 0)
@@ -154,13 +154,20 @@ final class AudioRecorder {
         isRecording = false
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-        lock.lock(); let data = pcmData; let peak = peakRMS; let active = activeSamples; lock.unlock()
-        guard !data.isEmpty, let url = writeWav(data) else { return nil }
-        let duration = Double(data.count / MemoryLayout<Int16>.size) / targetFormat.sampleRate
+        lock.lock(); let take = samples; let peak = peakRMS; let active = activeSamples; lock.unlock()
+        guard !take.isEmpty else { return nil }
+        let speech = SpeechSpan(in: take, sampleRate: targetFormat.sampleRate).trim(take)
+        NSLog("[Susurro] trimmed take to its speech: %.2fs of %.2fs",
+              seconds(speech.count), seconds(take.count))
+        guard let url = writeWav(speech) else { return nil }
         return Recording(fileURL: url,
-                         duration: duration,
+                         duration: seconds(take.count),
                          peakLevel: peak,
-                         activeDuration: Double(active) / targetFormat.sampleRate)
+                         activeDuration: seconds(active))
+    }
+
+    private func seconds(_ sampleCount: Int) -> TimeInterval {
+        Double(sampleCount) / targetFormat.sampleRate
     }
 
     private func append(_ buffer: AVAudioPCMBuffer) {
@@ -181,35 +188,26 @@ final class AudioRecorder {
             inputStatus.pointee = .haveData
             return buffer
         }
-        guard status != .error, let channel = out.int16ChannelData else { return }
-        let count = Int(out.frameLength)
-        guard count > 0 else { return }
+        guard status != .error, let channel = out.int16ChannelData, out.frameLength > 0 else { return }
+        let chunk = Array(UnsafeBufferPointer(start: channel[0], count: Int(out.frameLength)))
+        let rms = Loudness.rms(of: chunk)
 
-        let samples = channel[0]
-        var sum: Float = 0
-        for i in 0..<count {
-            let sample = Float(samples[i]) / 32768.0
-            sum += sample * sample
-        }
-        let rms = sqrt(sum / Float(count))
-
-        let bytes = Data(bytes: samples, count: count * MemoryLayout<Int16>.size)
         lock.lock()
-        pcmData.append(bytes)
+        samples.append(contentsOf: chunk)
         peakRMS = max(peakRMS, rms)
-        if rms > speechThreshold { activeSamples += count }
+        if Loudness.isSpeech(rms) { activeSamples += chunk.count }
         lock.unlock()
 
         onLevel?(rms)
     }
 
-    private func writeWav(_ pcm: Data) -> URL? {
+    private func writeWav(_ pcm: ArraySlice<Int16>) -> URL? {
         let sampleRate: UInt32 = 16000
         let channels: UInt16 = 1
         let bitsPerSample: UInt16 = 16
         let byteRate = sampleRate * UInt32(channels) * UInt32(bitsPerSample / 8)
         let blockAlign = channels * (bitsPerSample / 8)
-        let dataSize = UInt32(pcm.count)
+        let dataSize = UInt32(pcm.count * MemoryLayout<Int16>.size)
 
         var out = Data()
         out.appendASCII("RIFF")
@@ -225,7 +223,7 @@ final class AudioRecorder {
         out.appendLE(bitsPerSample)
         out.appendASCII("data")
         out.appendLE(dataSize)
-        out.append(pcm)
+        out.append(pcm.withUnsafeBufferPointer { Data(buffer: $0) })
 
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("susurro-\(UUID().uuidString).wav")
