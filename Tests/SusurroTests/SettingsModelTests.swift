@@ -1,0 +1,115 @@
+import XCTest
+@testable import Susurro
+
+@MainActor
+final class SettingsModelTests: XCTestCase {
+    private struct KeychainDown: Error {}
+
+    private let config = Config(groqApiKey: "gsk_saved", transcriptionModel: "whisper-large-v3",
+                                cleanupModel: Config.defaultCleanupModel, languages: ["es"],
+                                systemPrompt: "", useCursorContext: true, paragraphsInLongDictations: true,
+                                dictionary: [], corrections: [:], technicalApps: [])
+    private let vault = Vault(profile: Profile(givenName: "Brais"), snippets: [Snippet(name: "Firma", text: "Brais")])
+
+    private var savedConfigs: [Config] = []
+    private var savedVaults: [Vault] = []
+    private var keychainDown = false
+
+    private func makeModel(vault: Vault?, delay: Duration = .seconds(60)) -> SettingsModel {
+        SettingsModel(config: config, vault: vault, section: .general, delay: delay,
+                      saveConfig: { [unowned self] in savedConfigs.append($0) },
+                      saveVault: { [unowned self] in
+                          if keychainDown { throw KeychainDown() }
+                          savedVaults.append($0)
+                      },
+                      loadVault: { [unowned self] in vault ?? self.vault })
+    }
+
+    func testAToggleSavesAtOnce() {
+        let model = makeModel(vault: vault)
+        model.form.useCursorContext = false
+        XCTAssertEqual(savedConfigs.map(\.useCursorContext), [false])
+    }
+
+    func testTypingWaitsForAPauseOrForTheWindowToClose() {
+        let model = makeModel(vault: vault)
+        model.form.transcriptionModel = "whisper-large-v3-turbo"
+        XCTAssertTrue(savedConfigs.isEmpty)
+        model.flush()
+        XCTAssertEqual(savedConfigs.map(\.transcriptionModel), ["whisper-large-v3-turbo"])
+    }
+
+    func testTypingSavesOnItsOwnAfterAPause() async throws {
+        let model = makeModel(vault: vault, delay: .milliseconds(20))
+        model.form.transcriptionModel = "whisper-large-v3-turbo"
+        model.vaultDraft?.givenName = "Xoán"
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(savedConfigs.map(\.transcriptionModel), ["whisper-large-v3-turbo"])
+        XCTAssertEqual(savedVaults.map(\.profile.givenName), ["Xoán"])
+    }
+
+    func testNothingIsWrittenWhenNothingChanged() {
+        let model = makeModel(vault: vault)
+        model.form.groqApiKey = "gsk_saved"
+        model.vaultDraft?.givenName = "Brais"
+        model.vaultDraft?.emails.append(VaultDraft.Row())
+        model.flush()
+        XCTAssertTrue(savedConfigs.isEmpty)
+        XCTAssertTrue(savedVaults.isEmpty)
+    }
+
+    func testAChangedVaultIsWrittenOnce() {
+        let model = makeModel(vault: vault)
+        model.vaultDraft?.givenName = "Xoán"
+        model.flush()
+        model.flush()
+        XCTAssertEqual(savedVaults.map(\.profile.givenName), ["Xoán"])
+    }
+
+    func testAnUnreadableVaultIsNeverWritten() {
+        let model = makeModel(vault: nil)
+        XCTAssertNil(model.vaultDraft)
+        model.form.useCursorContext = false
+        model.flush()
+        XCTAssertTrue(savedVaults.isEmpty)
+    }
+
+    func testAFailedKeychainWriteIsShownAndRetried() {
+        let model = makeModel(vault: vault)
+        keychainDown = true
+        model.vaultDraft?.givenName = "Xoán"
+        model.flush()
+        XCTAssertTrue(model.vaultSaveFailed)
+        XCTAssertTrue(savedVaults.isEmpty)
+
+        keychainDown = false
+        model.flush()
+        XCTAssertFalse(model.vaultSaveFailed)
+        XCTAssertEqual(savedVaults.map(\.profile.givenName), ["Xoán"])
+    }
+
+    func testRetryingTheKeychainReadLoadsTheVaultWithoutWritingIt() {
+        let model = makeModel(vault: nil)
+        model.retryVaultRead()
+        XCTAssertEqual(model.vaultDraft?.givenName, "Brais")
+        model.flush()
+        XCTAssertTrue(savedVaults.isEmpty)
+    }
+
+    func testEachChangeAppliesToTheLastSavedConfig() {
+        let model = makeModel(vault: vault)
+        model.form.languages = ["es", "gl"]
+        model.form.paragraphsInLongDictations = false
+        XCTAssertEqual(savedConfigs.last?.languages, ["es", "gl"])
+        XCTAssertEqual(savedConfigs.last?.paragraphsInLongDictations, false)
+        XCTAssertEqual(model.savedConfig, savedConfigs.last)
+    }
+
+    func testTheLastViewedSectionIsRemembered() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "SettingsModelTests"))
+        defer { defaults.removePersistentDomain(forName: "SettingsModelTests") }
+        XCTAssertEqual(SettingsSection.lastViewed(in: defaults), .general)
+        SettingsSection.snippets.remember(in: defaults)
+        XCTAssertEqual(SettingsSection.lastViewed(in: defaults), .snippets)
+    }
+}

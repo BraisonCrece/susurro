@@ -1,0 +1,93 @@
+import Foundation
+
+/// What the settings window edits. Fields keep exactly what the user typed; `applied(to:)`
+/// derives the config to save from them, so normalizing a value never rewrites a field
+/// under the cursor.
+struct SettingsForm: Equatable {
+    var groqApiKey: String
+    var openRouterApiKey: String
+    var languages: [String]
+    var useCursorContext: Bool
+    var paragraphsInLongDictations: Bool
+    var dictionary: [String]
+    var transcriptionModel: String
+    var cleanupProvider: LLMProvider {
+        didSet { cleanupModel = Self.model(cleanupModel, from: oldValue, to: cleanupProvider, \.defaultCleanupModel) }
+    }
+    var cleanupModel: String
+    var commandProvider: LLMProvider {
+        didSet { commandModel = Self.model(commandModel, from: oldValue, to: commandProvider, \.defaultCommandModel) }
+    }
+    var commandModel: String
+    var maxCommandSelection: Int?
+
+    init(_ config: Config) {
+        groqApiKey = config.hasKey ? config.groqApiKey : ""
+        openRouterApiKey = config.openRouterApiKey
+        languages = config.languages
+        useCursorContext = config.useCursorContext
+        paragraphsInLongDictations = config.paragraphsInLongDictations
+        dictionary = config.dictionary
+        transcriptionModel = config.transcriptionModel
+        cleanupProvider = config.cleanupProvider
+        cleanupModel = config.cleanupModel
+        commandProvider = config.commandProvider
+        commandModel = config.commandModel
+        maxCommandSelection = config.maxCommandSelectionCharacters
+    }
+
+    /// The config to save over `saved`. Pasted keys lose the whitespace that would break the
+    /// Authorization header, empty models go back to their defaults, and a change that would
+    /// leave dictation without a key waits: an emptied Groq key keeps the saved one, and
+    /// OpenRouter only takes over once it has a key.
+    func applied(to saved: Config) -> Config {
+        var config = saved
+        let groqKey = groqApiKey.trimmed
+        if !groqKey.isEmpty { config.groqApiKey = groqKey }
+        let openRouterKey = openRouterApiKey.trimmed
+        if !openRouterKey.isEmpty || (cleanupProvider != .openRouter && commandProvider != .openRouter) {
+            config.openRouterApiKey = openRouterKey
+        }
+        config.languages = languages
+        config.useCursorContext = useCursorContext
+        config.paragraphsInLongDictations = paragraphsInLongDictations
+        config.dictionary = dictionary
+        config.transcriptionModel = transcriptionModel.trimmed.nonEmpty ?? Config.defaultTranscriptionModel
+        if cleanupProvider != .openRouter || config.hasOpenRouterKey {
+            config.cleanupProvider = cleanupProvider
+            config.cleanupModel = cleanupModel.trimmed.nonEmpty ?? cleanupProvider.defaultCleanupModel
+        }
+        if commandProvider != .openRouter || config.hasOpenRouterKey {
+            config.commandProvider = commandProvider
+            config.commandModel = commandModel.trimmed.nonEmpty ?? commandProvider.defaultCommandModel
+        }
+        config.maxCommandSelectionCharacters = maxCommandSelection.flatMap { $0 > 0 ? $0 : nil }
+        return config
+    }
+
+    /// Typing waits for a pause before it is saved; a switch, a choice or a list edit is
+    /// saved at once.
+    func differsOnlyInText(from other: SettingsForm) -> Bool {
+        var typed = other
+        typed.groqApiKey = groqApiKey
+        typed.openRouterApiKey = openRouterApiKey
+        typed.transcriptionModel = transcriptionModel
+        typed.cleanupModel = cleanupModel
+        typed.commandModel = commandModel
+        return typed == self
+    }
+
+    /// A model left at the old provider's default follows the provider; one the user chose
+    /// stays.
+    private static func model(_ model: String, from old: LLMProvider, to new: LLMProvider,
+                              _ defaultModel: KeyPath<LLMProvider, String>) -> String {
+        guard old != new else { return model }
+        let trimmed = model.trimmed
+        return trimmed.isEmpty || trimmed == old[keyPath: defaultModel] ? new[keyPath: defaultModel] : model
+    }
+}
+
+private extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    var nonEmpty: String? { isEmpty ? nil : self }
+}

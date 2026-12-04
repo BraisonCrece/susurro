@@ -35,7 +35,7 @@ enum LLMProvider: String, Codable, CaseIterable, Identifiable, Equatable {
     }
 }
 
-struct Config {
+struct Config: Equatable {
     static let defaultTranscriptionModel = "whisper-large-v3"
     static let defaultCleanupModel = "openai/gpt-oss-120b"
     static let defaultOpenRouterModel = "anthropic/claude-haiku-5.5"
