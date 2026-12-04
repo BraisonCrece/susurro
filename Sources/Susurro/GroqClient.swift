@@ -8,12 +8,15 @@ struct GroqClient {
         case missingApiKey(LLMProvider)
         case http(LLMProvider, Int, String)
         case badResponse(LLMProvider)
+        /// The provider reported an error inside a stream that had already answered 200.
+        case streamFailed(LLMProvider, String)
 
         var errorDescription: String? {
             switch self {
             case let .missingApiKey(provider): return "Falta la API key de \(provider.displayName)"
             case let .http(provider, code, body): return "\(provider.displayName) HTTP \(code): \(body)"
             case let .badResponse(provider): return "Unexpected response from \(provider.displayName)"
+            case let .streamFailed(provider, message): return "\(provider.displayName) cortó la respuesta: \(message)"
             }
         }
     }
@@ -107,11 +110,35 @@ struct GroqClient {
         )
     }
 
-    func makeChatRequest(provider: LLMProvider, model: String, system: String, user: String) throws -> URLRequest {
+    /// The reply's text as the model writes it. Cancelling the task that iterates the stream
+    /// cancels the request.
+    func streamChat(provider: LLMProvider, system: String, user: String,
+                    model: String) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let request = try makeChatRequest(provider: provider, model: model, system: system,
+                                                      user: user, stream: true)
+                    let (bytes, response) = try await session.bytes(for: request)
+                    try await Self.readChatStream(bytes, response: response, provider: provider) {
+                        continuation.yield($0)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    func makeChatRequest(provider: LLMProvider, model: String, system: String, user: String,
+                         stream: Bool = false) throws -> URLRequest {
         var request = try makeRequest(provider: provider, path: "chat/completions", contentType: "application/json")
         request.httpBody = try JSONEncoder().encode(ChatRequest(
             model: model,
             temperature: 0,
+            stream: stream,
             messages: [
                 .init(role: "system", content: system),
                 .init(role: "user", content: user),
@@ -168,6 +195,7 @@ struct GroqClient {
 
         let model: String
         let temperature: Double
+        let stream: Bool
         let messages: [Message]
     }
 
@@ -176,6 +204,68 @@ struct GroqClient {
         struct Message: Decodable { let content: String }
 
         let choices: [Choice]
+    }
+
+    private struct ChatChunk: Decodable {
+        struct Choice: Decodable { let delta: Delta? }
+        struct Delta: Decodable { let content: String? }
+        struct Failure: Decodable { let message: String? }
+
+        let choices: [Choice]?
+        let error: Failure?
+    }
+
+    // MARK: - Streaming
+
+    /// Reads a chat completions response streamed as Server-Sent Events, handing each text
+    /// delta to `yield`. Apart from the transport so tests can feed it bytes.
+    static func readChatStream<Bytes: AsyncSequence>(_ bytes: Bytes, response: URLResponse, provider: LLMProvider,
+                                                     yield: (String) -> Void) async throws
+        where Bytes.Element == UInt8 {
+        guard let http = response as? HTTPURLResponse else { throw ClientError.badResponse(provider) }
+        guard (200..<300).contains(http.statusCode) else {
+            var body = Data()
+            for try await byte in bytes { body.append(byte) }
+            throw ClientError.http(provider, http.statusCode, String(decoding: body, as: UTF8.self))
+        }
+        // Lines split at LF only, as SSE does, and decode whole: a multibyte character cut
+        // between reads stays intact, and AsyncSequence.lines would also split at the U+2028
+        // that JSON may carry unescaped.
+        var line: [UInt8] = []
+        for try await byte in bytes {
+            guard byte == UInt8(ascii: "\n") else {
+                line.append(byte)
+                continue
+            }
+            if try readChatStreamLine(line, provider: provider, yield: yield) { return }
+            line.removeAll(keepingCapacity: true)
+        }
+        // A stream cut before [DONE] may have lost the end of the reply.
+        guard try readChatStreamLine(line, provider: provider, yield: yield) else {
+            throw ClientError.badResponse(provider)
+        }
+    }
+
+    /// True at `data: [DONE]`, the end of the reply.
+    private static func readChatStreamLine(_ bytes: [UInt8], provider: LLMProvider,
+                                           yield: (String) -> Void) throws -> Bool {
+        let line = String(decoding: bytes.last == UInt8(ascii: "\r") ? bytes.dropLast() : bytes[...], as: UTF8.self)
+        // Blank lines, ":" keep-alive comments and other fields carry no data. Every data line
+        // holds a whole JSON chunk in OpenAI-compatible streams.
+        guard line.hasPrefix("data:") else { return false }
+        var payload = line.dropFirst("data:".count)
+        if payload.hasPrefix(" ") { payload = payload.dropFirst() }
+        if payload == "[DONE]" { return true }
+        guard let chunk = try? JSONDecoder().decode(ChatChunk.self, from: Data(payload.utf8)) else {
+            throw ClientError.badResponse(provider)
+        }
+        if let error = chunk.error {
+            throw ClientError.streamFailed(provider, error.message ?? String(payload))
+        }
+        if let content = chunk.choices?.first?.delta?.content, !content.isEmpty {
+            yield(content)
+        }
+        return false
     }
 
     // MARK: - Plumbing
