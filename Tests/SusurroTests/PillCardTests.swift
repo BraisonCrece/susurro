@@ -58,6 +58,47 @@ final class PillCardLayoutTests: XCTestCase {
         }
     }
 
+    func testWhileAnAnswerStreamsTheCardStaysAtItsWidestAndOnlyGrowsTaller() {
+        let oneWord = PillLayout(scale: 2, measuringAnswer: { _, _ in CGSize(width: 40, height: 20) })
+        XCTAssertEqual(oneWord.streamingCardSize(answer: "Could", showingFailure: false, growingFrom: nil),
+                       CGSize(width: 440, height: 76))
+        XCTAssertEqual(oneWord.streamingCardSize(answer: "Could", showingFailure: false, growingFrom: CGSize(width: 300, height: 136)),
+                       CGSize(width: 440, height: 136))
+        let threeLines = PillLayout(scale: 2, measuringAnswer: { _, _ in CGSize(width: 408, height: 60) })
+        XCTAssertEqual(threeLines.streamingCardSize(answer: "…", showingFailure: false, growingFrom: CGSize(width: 440, height: 76)),
+                       CGSize(width: 440, height: 116))
+        XCTAssertEqual(threeLines.streamingCardSize(answer: "…", showingFailure: true, growingFrom: CGSize(width: 440, height: 76)),
+                       CGSize(width: 440, height: 144))
+        let endless = PillLayout(scale: 2, measuringAnswer: { _, _ in CGSize(width: 408, height: 900) })
+        XCTAssertEqual(endless.streamingCardSize(answer: "…", showingFailure: false, growingFrom: nil).height, 360)
+    }
+
+    func testOnlyAOneLineAnswerSettlesNarrowerThanTheWidestCard() {
+        XCTAssertEqual(card(measuring: CGSize(width: 300.3, height: 20)).width, 334)
+        XCTAssertEqual(card(measuring: CGSize(width: 300.3, height: 40)).width, 440)
+        XCTAssertEqual(card(measuring: CGSize(width: 120, height: 68)).width, 440)
+    }
+
+    func testOnceWholeTheAnswerSettlesIntoACardNoLargerThanTheOneItStreamedIn() {
+        for text in [CGSize(width: 0, height: 0), CGSize(width: 37, height: 20), CGSize(width: 300.3, height: 48),
+                     CGSize(width: 408, height: 120), CGSize(width: 408, height: 900)] {
+            let layout = PillLayout(scale: 2, measuringAnswer: { _, _ in text })
+            let streamed = layout.streamingCardSize(answer: "…", showingFailure: false, growingFrom: CGSize(width: 440, height: 200))
+            let settled = layout.cardSize(answer: "…", showingFailure: false)
+            XCTAssertLessThanOrEqual(settled.width, streamed.width, "\(text)")
+            XCTAssertLessThanOrEqual(settled.height, streamed.height, "\(text)")
+        }
+    }
+
+    func testTheAnswerRestsInWhatTheCardLeavesUnderItsHeader() {
+        for (text, failure) in [(CGSize(width: 100, height: 20), false), (CGSize(width: 408, height: 60), true),
+                                (CGSize(width: 408, height: 48), false)] {
+            let card = PillLayout(scale: 2, measuringAnswer: { _, _ in text }).cardSize(answer: "…", showingFailure: failure)
+            XCTAssertEqual(PillLayout.answerHeight(inCardOf: card.height, showingFailure: failure), text.height, "\(text)")
+        }
+        XCTAssertEqual(PillLayout.answerHeight(inCardOf: 360, showingFailure: false), 304)
+    }
+
     private func card(measuring text: CGSize) -> CGSize {
         PillLayout(scale: 2, measuringAnswer: { _, _ in text }).cardSize(answer: "answer", showingFailure: false)
     }

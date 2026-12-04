@@ -154,16 +154,35 @@ struct PillLayout {
         }
     }
 
-    /// The card is as wide as the answer's longest line and as tall as its lines, so a
-    /// streamed answer widens it up to 440 points and then makes it taller.
+    /// The card a whole answer settles into: as tall as its lines, and as wide as the widest
+    /// card unless the answer is a single line, which the card hugs.
     func cardSize(answer: String, showingFailure: Bool) -> CGSize {
         let text = measureAnswer(answer, Self.answerTextWidth)
-        let width = evenWidth(text.width) + 2 * Self.cardSide
-        let body = max(text.height.rounded(.up), Self.cardLine)
-        let failure = showingFailure ? Self.cardFailureGap + Self.cardLine : 0
-        let height = Self.cardTop + Self.cardHeader + Self.cardHeaderGap + body + failure + Self.cardBottom
+        let width = text.height > Self.cardLine ? Self.cardWidths.upperBound : evenWidth(text.width) + 2 * Self.cardSide
         return CGSize(width: min(max(width, Self.cardWidths.lowerBound), Self.cardWidths.upperBound),
-                      height: min(height, Self.cardMaxHeight))
+                      height: cardHeight(holding: text, showingFailure: showingFailure))
+    }
+
+    /// While an answer streams in, the card stays at its widest so its words never reflow, and
+    /// it only grows taller than the card it streams into.
+    func streamingCardSize(answer: String, showingFailure: Bool, growingFrom shown: CGSize?) -> CGSize {
+        let text = measureAnswer(answer, Self.answerTextWidth)
+        return CGSize(width: Self.cardWidths.upperBound,
+                      height: max(cardHeight(holding: text, showingFailure: showingFailure), shown?.height ?? 0))
+    }
+
+    /// The room a card of this height leaves its answer, under the header and above the failure line.
+    static func answerHeight(inCardOf height: CGFloat, showingFailure: Bool) -> CGFloat {
+        height - cardChrome(showingFailure: showingFailure)
+    }
+
+    private func cardHeight(holding text: CGSize, showingFailure: Bool) -> CGFloat {
+        min(Self.cardChrome(showingFailure: showingFailure) + max(text.height.rounded(.up), Self.cardLine), Self.cardMaxHeight)
+    }
+
+    private static func cardChrome(showingFailure: Bool) -> CGFloat {
+        let failure = showingFailure ? cardFailureGap + cardLine : 0
+        return cardTop + cardHeader + cardHeaderGap + failure + cardBottom
     }
 
     private func card(_ size: CGSize) -> CGRect {

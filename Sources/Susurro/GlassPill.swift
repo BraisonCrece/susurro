@@ -9,7 +9,8 @@ enum PillState: Equatable {
     case commandHandsFree
     case processing
     case failed(String)
-    /// The answer card, sized by `PillLayout.cardSize(answer:showingFailure:)`.
+    /// The answer card, sized by `PillLayout.streamingCardSize` while its answer streams in
+    /// and by `PillLayout.cardSize` once the answer is whole.
     case answering(CGSize)
 
     var isListening: Bool {
@@ -112,6 +113,7 @@ final class GlassPill {
     func finishAnswer() {
         guard lifecycle.showsCard else { return }
         answer.complete()
+        presentAnswer()
         announce("Respuesta lista", priority: .medium)
     }
 
@@ -149,8 +151,19 @@ final class GlassPill {
         withAnimation(curve.animation, change)
     }
 
+    /// While the answer streams in, the card keeps its width and only grows; once whole, it
+    /// settles into its size in one move.
     private func presentAnswer() {
-        show(.answering(cardLayout.cardSize(answer: answer.text, showingFailure: answer.failure != nil)))
+        let failing = answer.failure != nil
+        let size = answer.isComplete
+            ? cardLayout.cardSize(answer: answer.text, showingFailure: failing)
+            : cardLayout.streamingCardSize(answer: answer.text, showingFailure: failing, growingFrom: shownCard)
+        show(.answering(size))
+    }
+
+    private var shownCard: CGSize? {
+        guard case .shown(.answering(let size)) = lifecycle.phase else { return nil }
+        return size
     }
 
     private func copyAnswer() {
