@@ -16,6 +16,7 @@ extension PillFrames {
         private let folder: URL
         private lazy var pill = variant.makePill(rhythm: .frozen)
         private var backdropWindow: NSWindow?
+        private var pinnedOrigin: NSPoint?
         private var marks: [Mark] = []
 
         nonisolated init(variant: PillDemo.Variant, backdrop: PillDemo.Backdrop, folder: URL) {
@@ -51,7 +52,12 @@ extension PillFrames {
         private func placePillOverItsBackdrop(on screen: NSScreen) -> CGRect {
             let visible = screen.visibleFrame
             let size = pill.panel.frame.size
-            pill.panel.setFrameOrigin(NSPoint(x: (visible.midX - size.width / 2).rounded(), y: visible.minY + Self.lift))
+            let origin = NSPoint(x: (visible.midX - size.width / 2).rounded(), y: visible.minY + Self.lift)
+            pill.panel.setFrameOrigin(origin)
+            pinnedOrigin = origin
+            NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pinPanel() }
+            }
             backdropWindow = PillDemo.openBackdrop(backdrop, in: pill.panel.frame.insetBy(dx: -Self.margin, dy: -Self.margin))
             return pill.panel.frame
         }
@@ -66,14 +72,20 @@ extension PillFrames {
         }
 
         private func perform(_ cue: Cue, on clock: Clock) {
-            let origin = pill.panel.frame.origin
             marks.append(Mark(name: cue.mark, ms: clock.elapsed))
             switch cue.change {
             case .enter(let stage): pill.enter(stage)
             case .hide: pill.hide()
             }
             if cue.change.isListening { pill.update(level: Self.steadyVoice) }
-            pill.panel.setFrameOrigin(origin)
+            pinPanel()
+        }
+
+        /// A show postponed until a dissolve ends re-places the panel on its own, outside any cue:
+        /// pin it over its backdrop whenever it moves, or the capture region loses it.
+        private func pinPanel() {
+            guard let pinnedOrigin, pill.panel.frame.origin != pinnedOrigin else { return }
+            pill.panel.setFrameOrigin(pinnedOrigin)
         }
 
         private func quit(_ reason: String, status: Int32) {
