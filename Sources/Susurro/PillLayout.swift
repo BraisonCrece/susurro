@@ -54,6 +54,9 @@ struct PillCard: Equatable {
     var frame: CGRect
     /// The header and the answer, gone while the glass opens or closes.
     var presence: Double
+
+    /// How far the card's top stands above the pill's: the content arrives and leaves riding it.
+    var arrivalOffset: CGFloat { PillLayout.pillTop - frame.minY }
 }
 
 struct PillPose: Equatable {

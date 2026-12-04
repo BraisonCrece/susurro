@@ -141,6 +141,43 @@ final class PillCardPoseTests: XCTestCase {
         }
     }
 
+    func testTheCardsContentTopRidesTheGlassTopAtEveryMomentOfEveryCardTransition() {
+        let choreography = PillChoreography(reducesMotion: false)
+        let narrow = PillState.answering(CGSize(width: 440, height: 76))
+        let tall = PillState.answering(CGSize(width: 440, height: 236))
+        let settled = PillState.answering(CGSize(width: 302, height: 104))
+        let journeys: [(PillScene?, [PillBeat])] = [
+            (PillScene(state: .processing), choreography.show(narrow, over: PillScene(state: .processing))),
+            (PillScene(state: narrow), choreography.show(tall, over: PillScene(state: narrow))),
+            (PillScene(state: tall), choreography.show(settled, over: PillScene(state: tall))),
+            (PillScene(state: tall), choreography.hide(PillScene(state: tall))),
+            (PillScene(state: tall), choreography.show(.holding, over: PillScene(state: tall))),
+        ]
+        for (from, beats) in journeys {
+            let scenes = ([from] + beats.map(\.scene)).compactMap { $0 }
+            for (start, end) in zip(scenes, scenes.dropFirst()) {
+                for step in 0...50 {
+                    let progress = CGFloat(step) / 50
+                    let (before, after) = (layout.pose(of: start), layout.pose(of: end))
+                    guard let top = contentTop(from: before, to: after, at: progress) else { continue }
+                    let glassTop = before.voice.minY + (after.voice.minY - before.voice.minY) * progress
+                    XCTAssertEqual(top, glassTop, accuracy: 1e-9, "\(progress) of the way from \(start) to \(end)")
+                }
+            }
+        }
+    }
+
+    /// The content lays out at the card's frame and moves with it; it arrives and leaves riding
+    /// its `arrivalOffset`, the distance between the pill's top and the card's.
+    private func contentTop(from start: PillPose, to end: PillPose, at progress: CGFloat) -> CGFloat? {
+        switch (start.card, end.card) {
+        case let (from?, to?): from.frame.minY + (to.frame.minY - from.frame.minY) * progress
+        case let (nil, to?): to.frame.minY + to.arrivalOffset * (1 - progress)
+        case let (from?, nil): from.frame.minY + from.arrivalOffset * progress
+        case (nil, nil): nil
+        }
+    }
+
     func testTheCardIsAQuietStateThatNeverListens() {
         XCTAssertTrue(answering.isAnswer)
         XCTAssertFalse(answering.isListening)

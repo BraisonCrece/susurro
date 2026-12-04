@@ -51,18 +51,19 @@ struct GlassPillView: View {
         .foregroundStyle(ink)
     }
 
-    /// The card's content rests at its final size while its top rides the glass as it opens,
-    /// grows and closes, and the glass outline clips it.
+    /// The card's content lays out at the glass's frame in the glass's own animation, so its
+    /// top rides the glass as it opens, grows and closes, and the glass outline clips it.
     private var cardLayer: some View {
         ZStack(alignment: .topLeading) {
             if let pose, let card = pose.card {
-                AnswerCard(answer: answer, level: level, rhythm: pace, waveStart: display.waveStart,
+                AnswerCard(answer: answer,
+                           restingHeight: PillLayout.answerHeight(inCardOf: card.frame.height, showingFailure: answer.failure != nil),
+                           level: level, rhythm: pace, waveStart: display.waveStart,
                            reducesMotion: display.reducesMotion, actions: actions)
                     .frame(width: card.frame.width, height: card.frame.height)
-                    .transaction(value: card.frame.size) { $0.animation = nil }
                     .presence(card.presence, rising: display.reducesMotion ? 0 : 4)
                     .offset(x: card.frame.minX, y: card.frame.minY)
-                    .transition(.offset(y: display.reducesMotion ? 0 : PillLayout.pillTop - card.frame.minY))
+                    .transition(.offset(y: display.reducesMotion ? 0 : card.arrivalOffset))
             }
         }
         .frame(width: PillLayout.panel.width, height: PillLayout.panel.height, alignment: .topLeading)

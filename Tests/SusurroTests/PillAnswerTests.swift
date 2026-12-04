@@ -45,6 +45,17 @@ final class PillAnswerTests: XCTestCase {
         XCTAssertFalse(answer.isComplete)
     }
 
+    func testEveryQuestionStartsANewAnswerSoTheOldOneCanLeave() {
+        let answer = PillAnswer()
+        answer.ask("Tradúcelo")
+        let first = answer.generation
+        answer.append("Hola")
+        answer.listen()
+        XCTAssertEqual(answer.generation, first)
+        answer.ask("¿Y en inglés?")
+        XCTAssertEqual(answer.generation, first + 1)
+    }
+
     func testACancelledFollowUpBringsTheAnswerBack() {
         let answer = PillAnswer()
         answer.ask("Explícamelo")
@@ -128,6 +139,7 @@ final class AnswerScrollViewTests: XCTestCase {
 
     func testStreamingInRendersExactlyTheWholeAnswerAndKeepsASelectionAbove() {
         let scroll = AnswerScrollView(frame: NSRect(x: 0, y: 0, width: 408, height: 300))
+        scroll.restingHeight = 300
         var shown = ""
         for character in answer {
             shown.append(character)
@@ -142,8 +154,16 @@ final class AnswerScrollViewTests: XCTestCase {
         XCTAssertEqual(scroll.textView.string, "Otra respuesta")
     }
 
+    func testAnAnswerThatFitsItsRestingHeightNeverScrollsWhileTheCardGrows() {
+        let scroll = AnswerScrollView(frame: NSRect(x: 0, y: 0, width: 408, height: 40))
+        scroll.restingHeight = 100
+        scroll.show("Una línea\nOtra\nY otra más\nLa cuarta")
+        XCTAssertEqual(offset(of: scroll), 0)
+    }
+
     func testTheTailIsFollowedUntilTheReaderScrollsUpAndAgainOnceTheyReturn() {
         let scroll = AnswerScrollView(frame: NSRect(x: 0, y: 0, width: 408, height: 100))
+        scroll.restingHeight = 100
         let line = "Una línea que llena la tarjeta poco a poco.\n"
         scroll.show(String(repeating: line, count: 12))
         XCTAssertEqual(offset(of: scroll), tail(of: scroll))

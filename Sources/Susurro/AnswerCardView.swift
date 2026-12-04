@@ -6,25 +6,30 @@ struct PillCardActions {
     let close: () -> Void
 }
 
-/// The answer card's content, laid out at the card's resting size inside its glass.
+/// The answer card's content, laid out at the glass's frame as it moves.
 struct AnswerCard: View {
+    private static let oldAnswerLeaving = Animation.easeOut(duration: 0.12)
     let answer: PillAnswer
+    /// The answer's room once the card stops moving.
+    let restingHeight: CGFloat
     let level: PillLevel
     let rhythm: PillRhythm
     let waveStart: Date
     let reducesMotion: Bool
     let actions: PillCardActions
-    @State private var fades = AnswerScroll.Fades(top: 0, bottom: 0)
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: PillLayout.cardHeaderGap) {
             header
                 .frame(height: PillLayout.cardHeader)
-            AnswerBody(text: answer.text, onCopyAll: actions.copy) { fades = $0 }
-                .mask { FadingEdges(fades: fades) }
-                .opacity(answer.isQuiet ? 0.35 : 1)
-                .animation(.easeOut(duration: 0.2), value: answer.isQuiet)
+            ZStack(alignment: .top) {
+                AnswerColumn(text: answer.text, restingHeight: restingHeight, onCopyAll: actions.copy)
+                    .opacity(answer.isQuiet ? 0.35 : 1)
+                    .animation(.easeOut(duration: 0.2), value: answer.isQuiet)
+                    .id(answer.generation)
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(Self.oldAnswerLeaving)))
+            }
             if let failure = answer.failure {
                 FailureLine(reason: failure)
                     .padding(.top, PillLayout.cardFailureGap - PillLayout.cardHeaderGap)
@@ -95,6 +100,19 @@ private struct CardInkShadow: ViewModifier {
 private extension View {
     func cardInkShadow() -> some View {
         modifier(CardInkShadow())
+    }
+}
+
+/// One answer with its own scroll fades, so the next one starts unfaded.
+private struct AnswerColumn: View {
+    let text: String
+    let restingHeight: CGFloat
+    let onCopyAll: () -> Void
+    @State private var fades = AnswerScroll.Fades(top: 0, bottom: 0)
+
+    var body: some View {
+        AnswerBody(text: text, restingHeight: restingHeight, onCopyAll: onCopyAll) { fades = $0 }
+            .mask { FadingEdges(fades: fades) }
     }
 }
 
@@ -218,6 +236,7 @@ private struct FailureLine: View {
 
 struct AnswerBody: NSViewRepresentable {
     let text: String
+    let restingHeight: CGFloat
     let onCopyAll: () -> Void
     let onFades: (AnswerScroll.Fades) -> Void
 
@@ -228,6 +247,7 @@ struct AnswerBody: NSViewRepresentable {
     func updateNSView(_ view: AnswerScrollView, context: Context) {
         view.textView.onCopyAll = onCopyAll
         view.onFades = onFades
+        view.restingHeight = restingHeight
         view.show(text)
     }
 }
@@ -237,11 +257,16 @@ struct AnswerBody: NSViewRepresentable {
 final class AnswerScrollView: NSScrollView {
     let textView = AnswerTextView.make()
     var onFades: (AnswerScroll.Fades) -> Void = { _ in }
+    /// The height the card is growing or shrinking to: while it moves, the text keeps the
+    /// place it will rest at instead of scrolling to fit the passing height.
+    var restingHeight: CGFloat = 0 {
+        didSet { if restingHeight != oldValue { settle() } }
+    }
     private var markdown = ""
     private var followsTail = true
     private var readerOffset: CGFloat = 0
     private var isFollowing = false
-    private var fades = AnswerScroll.Fades(top: 0, bottom: 0)
+    private var fades: AnswerScroll.Fades?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -307,7 +332,7 @@ final class AnswerScrollView: NSScrollView {
     }
 
     private func scrollToTheTail() {
-        let tail = max(0, textView.frame.height - contentView.bounds.height)
+        let tail = max(0, textView.frame.height - visibleAtRest)
         guard contentView.bounds.minY != tail else { return }
         isFollowing = true
         contentView.scroll(to: NSPoint(x: 0, y: tail))
@@ -318,15 +343,18 @@ final class AnswerScrollView: NSScrollView {
     @objc private func clipScrolled() {
         let offset = contentView.bounds.minY
         if !isFollowing, offset != readerOffset {
-            followsTail = AnswerScroll.isAtTail(offset: offset, visible: contentView.bounds.height, content: textView.frame.height)
+            followsTail = AnswerScroll.isAtTail(offset: offset, visible: visibleAtRest, content: textView.frame.height)
         }
         readerOffset = offset
         reportFades()
     }
 
+    private var visibleAtRest: CGFloat {
+        max(contentView.bounds.height, restingHeight)
+    }
+
     private func reportFades() {
-        let now = AnswerScroll.fades(offset: contentView.bounds.minY, visible: contentView.bounds.height,
-                                     content: textView.frame.height)
+        let now = AnswerScroll.fades(offset: contentView.bounds.minY, visible: visibleAtRest, content: textView.frame.height)
         guard now != fades else { return }
         fades = now
         // Reported after SwiftUI's update pass, which may be the one that called show(_:).

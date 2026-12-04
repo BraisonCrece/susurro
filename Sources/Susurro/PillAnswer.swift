@@ -18,6 +18,8 @@ final class PillAnswer {
     private(set) var failure: String?
     private(set) var isComplete = false
     private(set) var isCopied = false
+    /// Counts the questions: each starts a new answer, and the previous one leaves the card.
+    private(set) var generation = 0
     private var markdown = ""
     private var copies = 0
 
@@ -27,6 +29,7 @@ final class PillAnswer {
     var canCopy: Bool { !text.isEmpty }
 
     func ask(_ instruction: String) {
+        generation += 1
         self.instruction = instruction
         markdown = ""
         header = .asked
