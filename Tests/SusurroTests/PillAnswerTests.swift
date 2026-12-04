@@ -159,6 +159,17 @@ final class AnswerScrollViewTests: XCTestCase {
         scroll.restingHeight = 100
         scroll.show("Una línea\nOtra\nY otra más\nLa cuarta")
         XCTAssertEqual(offset(of: scroll), 0)
+        XCTAssertFalse(scroll.hasVerticalScroller)
+    }
+
+    func testTheScrollerOnlyShowsOnceTheReaderScrollsAnAnswerTallerThanTheCard() {
+        let scroll = AnswerScrollView(frame: NSRect(x: 0, y: 0, width: 408, height: 100))
+        scroll.restingHeight = 100
+        scroll.show(String(repeating: "Una línea que llena la tarjeta poco a poco.\n", count: 12))
+        XCTAssertEqual(offset(of: scroll), tail(of: scroll))
+        XCTAssertFalse(scroll.hasVerticalScroller)
+        scroll.contentView.scroll(to: .zero)
+        XCTAssertTrue(scroll.hasVerticalScroller)
     }
 
     func testTheTailIsFollowedUntilTheReaderScrollsUpAndAgainOnceTheyReturn() {
@@ -192,6 +203,12 @@ final class AnswerScrollTests: XCTestCase {
         XCTAssertEqual(AnswerScroll.fades(offset: 0.5, visible: 300, content: 600), AnswerScroll.Fades(top: 0, bottom: 24))
         XCTAssertEqual(AnswerScroll.fades(offset: 100, visible: 300, content: 600), AnswerScroll.Fades(top: 16, bottom: 24))
         XCTAssertEqual(AnswerScroll.fades(offset: 299.5, visible: 300, content: 600), AnswerScroll.Fades(top: 16, bottom: 0))
+    }
+
+    func testOnlyAnAnswerTallerThanTheCardOverflowsIt() {
+        XCTAssertFalse(AnswerScroll.overflows(visible: 300, content: 120))
+        XCTAssertFalse(AnswerScroll.overflows(visible: 300, content: 300.5))
+        XCTAssertTrue(AnswerScroll.overflows(visible: 300, content: 302))
     }
 
     func testTheReaderIsAtTheTailWhenNothingIsLeftBelow() {

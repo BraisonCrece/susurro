@@ -272,7 +272,9 @@ final class AnswerScrollView: NSScrollView {
         super.init(frame: frame)
         drawsBackground = false
         borderType = .noBorder
-        hasVerticalScroller = true
+        // Only a reader scrolling an answer taller than the card brings the scroller in, so
+        // following the tail never flashes it.
+        hasVerticalScroller = false
         autohidesScrollers = true
         scrollerStyle = .overlay
         documentView = textView
@@ -344,6 +346,7 @@ final class AnswerScrollView: NSScrollView {
         let offset = contentView.bounds.minY
         if !isFollowing, offset != readerOffset {
             followsTail = AnswerScroll.isAtTail(offset: offset, visible: visibleAtRest, content: textView.frame.height)
+            if AnswerScroll.overflows(visible: visibleAtRest, content: textView.frame.height) { hasVerticalScroller = true }
         }
         readerOffset = offset
         reportFades()

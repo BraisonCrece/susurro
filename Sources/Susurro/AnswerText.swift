@@ -60,6 +60,10 @@ enum AnswerScroll {
         Fades(top: offset > slack ? topFade : 0, bottom: offset + visible < content - slack ? bottomFade : 0)
     }
 
+    static func overflows(visible: CGFloat, content: CGFloat) -> Bool {
+        content - visible > slack
+    }
+
     /// While the reader is at the tail, the text that streams in keeps scrolling into view.
     static func isAtTail(offset: CGFloat, visible: CGFloat, content: CGFloat) -> Bool {
         offset + visible >= content - slack
