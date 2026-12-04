@@ -92,8 +92,8 @@ final class PillDemo: NSObject, NSApplicationDelegate {
     }
 
     private func centerPill(on page: CGRect) {
-        let size = pill.panel.frame.size
-        pill.panel.setFrameOrigin(NSPoint(x: page.midX - size.width / 2, y: page.midY - size.height / 2))
+        let band = PillLayout.pillBand
+        pill.panel.setFrameOrigin(NSPoint(x: page.midX - band.midX, y: page.midY - (PillLayout.panel.maxY - band.midY)))
     }
 
     private func announce(_ step: Step) {

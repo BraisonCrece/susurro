@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Susurro
 
@@ -5,10 +6,10 @@ final class PillPoseTests: XCTestCase {
     private let layout = PillLayout(scale: 2) { _ in 138.86 }
     private let failure = PillState.failed("Sin conexión con Groq")
 
-    func testABuddingPillIsItsDropCenteredInThePanelWithTheVoiceASeedAtItsTrailingEdgeAndNothingLit() {
+    func testABuddingPillIsItsDropCenteredInItsBandWithTheVoiceASeedAtItsTrailingEdgeAndNothingLit() {
         let budding = pose(.holding, .budding)
-        XCTAssertEqual(budding.drop, CGRect(x: 144, y: 32, width: 32, height: 32))
-        XCTAssertEqual(budding.voice, CGRect(x: 168, y: 44, width: 8, height: 8))
+        XCTAssertEqual(budding.drop, CGRect(x: 244, y: 368, width: 32, height: 32))
+        XCTAssertEqual(budding.voice, CGRect(x: 268, y: 380, width: 8, height: 8))
         XCTAssertEqual(budding.litInks, [])
     }
 
@@ -44,7 +45,7 @@ final class PillPoseTests: XCTestCase {
 
     func testProcessingMeltsTheDropIntoTheWholeVoice() {
         let processing = pose(.processing)
-        XCTAssertEqual(processing.voice, CGRect(x: 134, y: 32, width: 52, height: 32))
+        XCTAssertEqual(processing.voice, CGRect(x: 234, y: 368, width: 52, height: 32))
         XCTAssertEqual(processing.drop, processing.voice)
         XCTAssertEqual(pose(failure).drop, pose(failure).voice)
     }
@@ -101,7 +102,7 @@ final class PillPoseTests: XCTestCase {
         XCTAssertEqual(leaving.voice, shown.voice)
         XCTAssertEqual(leaving.litInks, [])
         let dot = leaving.recordingDot.frame
-        for (measured, expected) in zip([dot.minX, dot.minY, dot.width, dot.height], [128, 46, 4, 4] as [CGFloat]) {
+        for (measured, expected) in zip([dot.minX, dot.minY, dot.width, dot.height], [228, 382, 4, 4] as [CGFloat]) {
             XCTAssertEqual(measured, expected, accuracy: 1e-9)
         }
         let voice = shown.voice
@@ -129,6 +130,18 @@ final class PillPoseTests: XCTestCase {
                 let moment = layout.pose(of: start).blended(towards: layout.pose(of: end), by: progress)
                 XCTAssertEqual(moment.drop.union(moment.voice).midX, PillLayout.panel.midX, accuracy: 1e-9,
                                "\(progress) of the way from \(start) to \(end)")
+            }
+        }
+    }
+
+    func testTheGlassShapeTracesEveryPillAsACapsuleAtEveryMomentOfEveryMorph() {
+        for (start, end) in morphs {
+            for progress in steps {
+                let moment = layout.pose(of: start).blended(towards: layout.pose(of: end), by: progress)
+                for glass in [moment.drop, moment.voice] {
+                    XCTAssertEqual(PillGlass.shape.path(in: glass).description, Capsule().path(in: glass).description,
+                                   "\(glass) \(progress) of the way from \(start) to \(end)")
+                }
             }
         }
     }

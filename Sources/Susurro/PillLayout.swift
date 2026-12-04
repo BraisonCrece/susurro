@@ -61,7 +61,9 @@ struct PillPose: Equatable {
 }
 
 struct PillLayout {
-    static let panel = CGRect(x: 0, y: 0, width: 320, height: 96)
+    static let panel = CGRect(x: 0, y: 0, width: 520, height: 432)
+    /// The pill lives at the bottom of the panel; the room above is for the answer card and its shadow.
+    static let pillBand = CGRect(x: 0, y: panel.height - 96, width: panel.width, height: 96)
     static let dropGap: CGFloat = 3
     static let barCount = 5
     static let dotCount = 3
@@ -97,7 +99,7 @@ struct PillLayout {
     }
 
     static func panelOrigin(onScreenWithVisibleFrame visible: CGRect) -> CGPoint {
-        let glassBottom = (panel.height - thickness) / 2
+        let glassBottom = panel.maxY - pillBand.midY - thickness / 2
         return CGPoint(x: (visible.midX - panel.width / 2).rounded(), y: (visible.minY + restingHeight - glassBottom).rounded())
     }
 
@@ -144,7 +146,7 @@ struct PillLayout {
 
     private var listeningGlass: (drop: CGRect, voice: CGRect) {
         let voice = CGSize(width: Self.listeningVoiceWidth, height: Self.thickness)
-        let glass = row(of: [square(Self.thickness), voice], gap: Self.dropGap, in: Self.panel)
+        let glass = row(of: [square(Self.thickness), voice], gap: Self.dropGap, in: Self.pillBand)
         return (glass[0], glass[1])
     }
 
@@ -157,7 +159,7 @@ struct PillLayout {
     }
 
     private func capsule(width: CGFloat) -> CGRect {
-        centered(CGSize(width: width, height: Self.thickness), in: Self.panel)
+        centered(CGSize(width: width, height: Self.thickness), in: Self.pillBand)
     }
 
     private func centered(_ size: CGSize, in frame: CGRect) -> CGRect {

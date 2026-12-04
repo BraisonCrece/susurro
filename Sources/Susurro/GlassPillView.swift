@@ -68,13 +68,19 @@ struct GlassPillView: View {
     }
 }
 
+enum PillGlass {
+    /// One shape for every glass, so the capsule can morph into the answer card. Every pill
+    /// glass is under twice this radius tall, so its corners round into a capsule's exact path.
+    static let shape = RoundedRectangle(cornerRadius: 20)
+}
+
 private struct GlassOutline: View {
     let pose: PillPose
 
     var body: some View {
         ZStack {
-            Capsule().placed(at: pose.drop)
-            Capsule().placed(at: pose.voice)
+            PillGlass.shape.placed(at: pose.drop)
+            PillGlass.shape.placed(at: pose.voice)
         }
         .panelSized()
     }
@@ -250,7 +256,7 @@ private extension View {
 
     func liquidGlass(id: String, at frame: CGRect, in namespace: Namespace.ID) -> some View {
         self.frame(width: frame.width, height: frame.height)
-            .glassEffect(.regular, in: .capsule)
+            .glassEffect(.regular, in: PillGlass.shape)
             .glassEffectID(id, in: namespace)
             .glassEffectTransition(.materialize)
             .position(x: frame.midX, y: frame.midY)
