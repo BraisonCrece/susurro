@@ -143,8 +143,10 @@ struct DictationPipeline {
             }
         case .needsSelection:
             return .refused("Selecciona texto primero")
+        case .missing(let what):
+            return catalog.isEmpty ? .noSavedData : .refused("No tengo «\(what)» guardado")
         case .none:
-            return catalog.isEmpty ? .noSavedData : .refused("No lo tengo guardado")
+            return catalog.isEmpty ? .noSavedData : .refused("No sé qué poner aquí")
         }
     }
 

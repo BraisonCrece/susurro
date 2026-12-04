@@ -52,12 +52,12 @@ final class MisDatosTests: XCTestCase {
 
     func testCatalogNamesEveryFilledDatumAndMarksThePrincipalOfEachList() {
         XCTAssertEqual(catalog.items.map(\.id), [
-            "name.full", "name.given", "name.surnames", "birthDate", "nationality", "idDocument",
+            "card", "name.full", "name.given", "name.surnames", "birthDate", "nationality", "idDocument",
             "email.0", "email.1", "phone.0", "address.0", "address.1", "extra.0", "snippet.0",
         ])
         XCTAssertEqual(catalog.items.map(\.name), [
-            "Nombre completo", "Nombre", "Apellidos", "Fecha de nacimiento", "Nacionalidad", "DNI/NIE",
-            "Email · Personal (principal)", "Email · Trabajo", "Teléfono · Móvil",
+            "Ficha con todos mis datos", "Nombre completo", "Nombre de pila", "Apellidos", "Fecha de nacimiento",
+            "Nacionalidad", "DNI/NIE", "Email · Personal (principal)", "Email · Trabajo", "Teléfono · Móvil",
             "Dirección · Mi casa (principal)", "Dirección · Casa de mi madre", "Matrícula",
             "Fragmento · Firma",
         ])
@@ -70,8 +70,23 @@ final class MisDatosTests: XCTestCase {
         let catalog = DataCatalog(vault: Vault(profile: profile, snippets: [Snippet(name: "Vacío", text: "")]),
                                   locale: spanish)
 
-        XCTAssertEqual(catalog.items.map(\.id), ["name.full", "name.given"])
+        XCTAssertEqual(catalog.items.map(\.id), ["name.full", "name.given"], "a card of one datum is just that datum")
         XCTAssertTrue(DataCatalog(vault: Vault(), locale: spanish).isEmpty)
+    }
+
+    func testTheCardGathersThePrincipalDataOneLinePerDatumWhereTheFieldAllowsIt() throws {
+        XCTAssertEqual(value("card", in: .multiLine), """
+            Brais Díaz Pérez
+            DNI/NIE: 12345678Z
+            Fecha de nacimiento: 14/03/1990
+            Nacionalidad: España
+            Email: brais@personal.example
+            Teléfono: +34 600 111 222
+            Dirección: Rúa Real 12, 3.º B, 15003 A Coruña, España
+            """)
+        let line = try XCTUnwrap(value("card", in: .singleLine))
+        XCTAssertFalse(line.contains("\n"))
+        XCTAssertTrue(line.hasPrefix("Brais Díaz Pérez · DNI/NIE: 12345678Z · "))
     }
 
     func testUnlabeledRowsAreNumberedOnlyWhenThereIsMoreThanOne() {
@@ -81,7 +96,7 @@ final class MisDatosTests: XCTestCase {
         profile.phones = [LabeledValue(label: "", value: "600")]
         let names = DataCatalog(vault: Vault(profile: profile), locale: spanish).items.map(\.name)
 
-        XCTAssertEqual(names, ["Email 1 (principal)", "Email 2", "Teléfono"])
+        XCTAssertEqual(names, ["Ficha con todos mis datos", "Email 1 (principal)", "Email 2", "Teléfono"])
     }
 
     func testPersonalValuesAreFormattedForTheUsersLanguage() {
@@ -147,6 +162,14 @@ final class MisDatosTests: XCTestCase {
     func testTheReplyCanAskForASelectionOrFindNothing() {
         XCTAssertEqual(InsertPrompt.decision(from: #"{"needsSelection":true}"#, catalog: catalog), .needsSelection)
         XCTAssertEqual(InsertPrompt.decision(from: #"{"none":true}"#, catalog: catalog), .none)
+    }
+
+    func testTheReplyNamesWhatWasAskedForButIsNotSaved() {
+        XCTAssertEqual(InsertPrompt.decision(from: #"{"missing":"IBAN"}"#, catalog: catalog), .missing("IBAN"))
+        XCTAssertEqual(InsertPrompt.decision(from: #"{"missing":"  "}"#, catalog: catalog), .none)
+        XCTAssertEqual(InsertPrompt.decision(from: #"{"missing":"número de la tarjeta sanitaria europea"}"#,
+                                             catalog: catalog),
+                       .missing("número de la tarjeta s…"), "the pill has room for a short name only")
     }
 
     func testUnknownIDsAndUnreadableRepliesInsertNothing() {

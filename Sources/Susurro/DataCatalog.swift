@@ -7,19 +7,19 @@ struct DataCatalog {
     struct Item: Equatable {
         enum Content: Equatable {
             case text(String)
-            case address(lines: [String])
+            /// Several lines where the field takes them, joined by `inline` elsewhere: a line
+            /// break pasted into a single-line web input glues the lines together.
+            case lines([String], inline: String)
         }
 
         let id: String
         let name: String
         let content: Content
 
-        /// Addresses take several lines only where the field takes them; a line break
-        /// pasted into a single-line web input glues the lines together.
         func text(for field: FieldKind) -> String {
             switch content {
             case .text(let text): text
-            case .address(let lines): lines.joined(separator: field == .multiLine ? "\n" : ", ")
+            case .lines(let lines, let inline): lines.joined(separator: field == .multiLine ? "\n" : inline)
             }
         }
     }
@@ -33,7 +33,7 @@ struct DataCatalog {
         let surnames = [profile.firstSurname, profile.secondSurname].joinedNonBlank(by: " ")
 
         builder.add("name.full", "Nombre completo", [givenName, surnames].joinedNonBlank(by: " "))
-        builder.add("name.given", "Nombre", givenName)
+        builder.add("name.given", "Nombre de pila", givenName)
         builder.add("name.surnames", "Apellidos", surnames)
         builder.add("birthDate", "Fecha de nacimiento", profile.birthDate.map { Self.date($0, in: locale) } ?? "")
         builder.add("nationality", "Nacionalidad", Self.country(profile.nationality, in: locale))
@@ -41,13 +41,26 @@ struct DataCatalog {
         builder.addList("email", "Email", profile.emails.map { ($0.label, Item.Content.text($0.value.trimmed)) })
         builder.addList("phone", "Teléfono", profile.phones.map { ($0.label, Item.Content.text($0.value.trimmed)) })
         builder.addList("address", "Dirección", profile.addresses.map {
-            ($0.name, Item.Content.address(lines: Self.lines(of: $0, in: locale)))
+            ($0.name, Item.Content.lines(Self.lines(of: $0, in: locale), inline: ", "))
         })
         builder.addList("extra", nil, profile.extras.map { ($0.label, Item.Content.text($0.value.trimmed)) },
                         marksPrincipal: false)
         builder.addList("snippet", "Fragmento", vault.snippets.map { ($0.name, Item.Content.text($0.text)) },
                         marksPrincipal: false)
-        items = builder.items
+        items = Self.card(from: builder.items) + builder.items
+    }
+
+    /// «Pon aquí mis datos»: the principal data in one block, for a message or a free-text
+    /// field. A single datum is offered on its own instead.
+    private static func card(from items: [Item]) -> [Item] {
+        let entries = [("", "name.full"), ("DNI/NIE: ", "idDocument"), ("Fecha de nacimiento: ", "birthDate"),
+                       ("Nacionalidad: ", "nationality"), ("Email: ", "email.0"), ("Teléfono: ", "phone.0"),
+                       ("Dirección: ", "address.0")]
+        let lines = entries.compactMap { label, id in
+            items.first { $0.id == id }.map { label + $0.text(for: .singleLine) }
+        }
+        guard lines.count > 1 else { return [] }
+        return [Item(id: "card", name: "Ficha con todos mis datos", content: .lines(lines, inline: " · "))]
     }
 
     var isEmpty: Bool { items.isEmpty }
@@ -125,7 +138,7 @@ private extension DataCatalog.Item.Content {
     var isBlank: Bool {
         switch self {
         case .text(let text): text.trimmed.isEmpty
-        case .address(let lines): lines.isEmpty
+        case .lines(let lines, _): lines.isEmpty
         }
     }
 }
