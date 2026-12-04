@@ -153,7 +153,7 @@ private struct HeaderMarks: View, Animatable {
                     let lift = rhythm.lift(ofDot: PillLayout.dot(ofMark: bar), at: timeline.date, since: waveStart)
                     Capsule()
                         .frame(width: 3 + thinking, height: heard + (4 - heard) * thinking)
-                        .opacity(isMiddle(bar) || thinking < 0.5 ? 1 : max(0, 1 - (thinking - 0.5) * 4))
+                        .opacity(opacity(ofBar: bar))
                         .offset(y: -thinking * PillLayout.waveHeight * lift)
                 }
             }
@@ -165,6 +165,12 @@ private struct HeaderMarks: View, Animatable {
 
     private func isMiddle(_ bar: Int) -> Bool {
         (1...PillLayout.dotCount).contains(bar)
+    }
+
+    /// The outer bars fade out once the marks are halfway to dots.
+    private func opacity(ofBar bar: Int) -> Double {
+        guard !isMiddle(bar), thinking >= 0.5 else { return 1 }
+        return Double(max(0, 1 - (thinking - 0.5) * 4))
     }
 }
 
