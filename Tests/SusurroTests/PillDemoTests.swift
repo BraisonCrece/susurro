@@ -3,13 +3,21 @@ import XCTest
 @testable import Susurro
 
 final class PillDemoTests: XCTestCase {
+    @MainActor
     func testTheDemoCyclesEveryStateOverTheLightThenTheDarkThenTheColorfulBackdrop() {
+        let stages = ["hold", "hands-free", "processing", "answer", "ask-again", "think-again", "answer-again",
+                      "long-answer", "close-answer", "error", "cancel"]
         let cycle = PillDemo.script.map { "\($0.stage.rawValue)@\($0.backdrop.rawValue)" }
-        XCTAssertEqual(cycle, [
-            "hold@light", "hands-free@light", "processing@light", "error@light", "cancel@light",
-            "hold@dark", "hands-free@dark", "processing@dark", "error@dark", "cancel@dark",
-            "hold@colorful", "hands-free@colorful", "processing@colorful", "error@colorful", "cancel@colorful",
-        ])
+        XCTAssertEqual(cycle, ["light", "dark", "colorful"].flatMap { backdrop in stages.map { "\($0)@\(backdrop)" } })
+    }
+
+    func testTheCardScenesStreamTheirAnswersInWordsWellWithinTheirDwell() {
+        for text in [PillDemo.Answers.translation, PillDemo.Answers.english, PillDemo.Answers.explanation] {
+            let chunks = PillDemo.Answers.chunks(of: text)
+            XCTAssertEqual(chunks.joined(), text)
+            XCTAssertTrue(chunks.dropLast().allSatisfy { $0.last?.isWhitespace == true }, "\(chunks)")
+            XCTAssertLessThan(Double(chunks.count) * PillDemo.Answers.pace, 2.4)
+        }
     }
 
     func testACaptureRectCountsFromTheTopOfThePrimaryScreen() {

@@ -13,6 +13,12 @@ final class PillDemo: NSObject, NSApplicationDelegate {
         case hold
         case handsFree = "hands-free"
         case processing
+        case answer
+        case askAgain = "ask-again"
+        case thinkAgain = "think-again"
+        case answerAgain = "answer-again"
+        case longAnswer = "long-answer"
+        case closeAnswer = "close-answer"
         case error
         case cancel
     }
@@ -32,6 +38,7 @@ final class PillDemo: NSObject, NSApplicationDelegate {
 
     private static let dwell: TimeInterval = 2.5
     private static let dictationBeforeCancel: TimeInterval = 1
+    private static let pillLift: CGFloat = 60
     private let variant: Variant
     private lazy var pill = variant.makePill(rhythm: .live)
     private var backdrops: [Backdrop: NSWindow] = [:]
@@ -88,12 +95,14 @@ final class PillDemo: NSObject, NSApplicationDelegate {
     private func show(_ stage: Stage, over backdrop: Backdrop) {
         guard let page = backdrops[backdrop]?.frame else { return }
         pill.enter(stage)
-        centerPill(on: page)
+        placePill(on: page)
     }
 
-    private func centerPill(on page: CGRect) {
+    /// The pill rests near the bottom of its page, so the card has the page to grow into.
+    private func placePill(on page: CGRect) {
         let band = PillLayout.pillBand
-        pill.panel.setFrameOrigin(NSPoint(x: page.midX - band.midX, y: page.midY - (PillLayout.panel.maxY - band.midY)))
+        pill.panel.setFrameOrigin(NSPoint(x: page.midX - band.midX,
+                                          y: page.minY + Self.pillLift - (PillLayout.panel.maxY - band.midY)))
     }
 
     private func announce(_ step: Step) {
@@ -120,9 +129,9 @@ final class PillDemo: NSObject, NSApplicationDelegate {
         let visible = primaryScreen.visibleFrame
         let gap: CGFloat = 24
         let count = CGFloat(Backdrop.allCases.count)
-        let width = min(420, (visible.width - (count + 1) * gap) / count)
+        let width = min(470, (visible.width - (count + 1) * gap) / count)
         let rowStart = visible.midX - (count * width + (count - 1) * gap) / 2
-        return CGRect(x: rowStart + CGFloat(index) * (width + gap), y: visible.minY + 48, width: width, height: 240)
+        return CGRect(x: rowStart + CGFloat(index) * (width + gap), y: visible.minY + 48, width: width, height: 440)
     }
 
     static func openBackdrop(_ backdrop: Backdrop, in frame: CGRect) -> NSWindow {
@@ -197,14 +206,76 @@ extension PillDemo.Variant {
     }
 }
 
+extension PillDemo {
+    /// Answers that stream in two words at a time, as fast as a quick model writes.
+    enum Answers {
+        static let pace: TimeInterval = 0.035
+        static let translation = "¿Puedes revisar antes del viernes las operaciones corporativas de las carteras? "
+            + "Todavía falta el apunte del dividendo de Allianz."
+        static let english = "Could you check the corporate actions for the custody accounts by Friday? "
+            + "The Allianz dividend booking is still missing."
+        static let explanation = """
+            Jonas anuncia dos cambios que empiezan la semana que viene:
+
+            - **Principio de los cuatro ojos.** Cada apunte de una operación corporativa lo tiene que aprobar \
+            una segunda persona antes de enviarlo al banco depositario.
+            - **Conciliación diaria.** Las posiciones se cuadran cada día, no una vez por semana.
+
+            Para ti, en la práctica:
+
+            - Cuando registres un dividendo o un split, quedará pendiente hasta que alguien lo apruebe.
+            - Si una conciliación no cuadra, tendrás que revisarla ese mismo día.
+            - Las dudas, a Lena.
+
+            El tono es informativo: no te pide nada ahora, solo avisa del cambio.
+            """
+
+        static func chunks(of text: String) -> [String] {
+            var words: [String] = []
+            for character in text {
+                if words.isEmpty || (!character.isWhitespace && words[words.count - 1].last?.isWhitespace == true) {
+                    words.append("")
+                }
+                words[words.count - 1].append(character)
+            }
+            return stride(from: 0, to: words.count, by: 2).map { words[$0..<min($0 + 2, words.count)].joined() }
+        }
+    }
+}
+
 extension GlassPill {
+    private static var feed = 0
+
     func enter(_ stage: PillDemo.Stage) {
         switch stage {
         case .hold: showHolding()
         case .handsFree: showHandsFree()
         case .processing: showProcessing()
+        case .answer: answer("Tradúcelo al español", PillDemo.Answers.translation)
+        case .askAgain: listenForFollowUp()
+        case .thinkAgain: thinkAboutFollowUp()
+        case .answerAgain: answer("¿Y en inglés?", PillDemo.Answers.english)
+        case .longAnswer: answer("Explícamelo", PillDemo.Answers.explanation)
+        case .closeAnswer:
+            Self.feed += 1
+            closeAnswer()
         case .error: showError("Sin conexión con Groq")
         case .cancel: cancel()
+        }
+    }
+
+    private func answer(_ instruction: String, _ text: String) {
+        showAnswer(instruction: instruction)
+        Self.feed += 1
+        stream(PillDemo.Answers.chunks(of: text)[...], feed: Self.feed)
+    }
+
+    private func stream(_ chunks: ArraySlice<String>, feed: Int) {
+        guard feed == Self.feed else { return }
+        guard let chunk = chunks.first else { return finishAnswer() }
+        appendAnswer(chunk)
+        DispatchQueue.main.asyncAfter(deadline: .now() + PillDemo.Answers.pace) { [weak self] in
+            MainActor.assumeIsolated { self?.stream(chunks.dropFirst(), feed: feed) }
         }
     }
 }

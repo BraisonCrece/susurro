@@ -13,17 +13,22 @@ final class PillFramesScriptTests: XCTestCase {
             "14-hold-cancel", "15-appear-hold",
             "16-hold-cancel", "17-appear-hold", "18-hold-processing",
             "19-processing-error", "20-error-hold", "21-hold-hide",
+            "22-appear-processing", "23-processing-answer", "24-answer-ask-again", "25-ask-again-think-again",
+            "26-think-again-answer-again", "27-answer-again-long-answer", "28-long-answer-close-answer",
+            "29-appear-processing", "30-processing-answer", "31-answer-close-answer",
         ])
     }
 
     func testEachChangeSettlesForAboutASecondExceptTheInterruptions() {
         let cues = PillFrames.Script.cues
         let pauses = Dictionary(uniqueKeysWithValues: zip(cues, cues.dropFirst()).map { ($0.mark, $1.at - $0.at) })
-        let interruptions = ["12-hold-processing": 0.12, "14-hold-cancel": 0.14, "16-hold-cancel": 0.3]
-        for (mark, pause) in pauses where interruptions[mark] == nil {
+        let interruptions = ["12-hold-processing": 0.12, "14-hold-cancel": 0.14, "16-hold-cancel": 0.3,
+                             "30-processing-answer": 0.2]
+        let streams = ["23-processing-answer": 1.6, "26-think-again-answer-again": 1.6, "27-answer-again-long-answer": 2.6]
+        for (mark, pause) in pauses where interruptions[mark] == nil && streams[mark] == nil {
             XCTAssert((0.9...1.2).contains(pause), "\(mark) settles for \(pause) s")
         }
-        for (mark, pause) in interruptions {
+        for (mark, pause) in interruptions.merging(streams, uniquingKeysWith: { $1 }) {
             XCTAssertEqual(pauses[mark] ?? 0, pause, accuracy: 1e-9, mark)
         }
     }
@@ -32,15 +37,16 @@ final class PillFramesScriptTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(PillFrames.Script.cues.first?.at ?? 0, 0.3)
     }
 
-    func testTheLastChangeSettlesAndTheWholeRunStaysUnderTwentySeconds() {
+    func testTheLastChangeSettlesAndTheWholeRunStaysUnderThirtyFiveSeconds() {
         let last = PillFrames.Script.cues.last?.at ?? .infinity
         XCTAssertGreaterThanOrEqual(PillFrames.Script.duration, last + 0.9)
-        XCTAssertLessThan(PillFrames.Script.duration, 20)
+        XCTAssertLessThan(PillFrames.Script.duration, 35)
     }
 
-    func testOnlyHoldingAndHandsFreeHearTheVoice() {
+    func testOnlyHoldingHandsFreeAndAFollowUpHearTheVoice() {
         let listening = PillFrames.Script.cues.filter(\.change.isListening).map(\.change)
-        XCTAssertEqual(Set(listening.map { "\($0)" }), ["enter(Susurro.PillDemo.Stage.hold)", "enter(Susurro.PillDemo.Stage.handsFree)"])
+        XCTAssertEqual(Set(listening.map { "\($0)" }), ["enter(Susurro.PillDemo.Stage.hold)", "enter(Susurro.PillDemo.Stage.handsFree)",
+                                                         "enter(Susurro.PillDemo.Stage.askAgain)"])
         XCTAssertFalse(PillFrames.Change.enter(.cancel).isListening)
         XCTAssertFalse(PillFrames.Change.hide.isListening)
     }

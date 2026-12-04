@@ -31,7 +31,7 @@ extension PillFrames {
         case enter(PillDemo.Stage)
         case hide
 
-        var isListening: Bool { self == .enter(.hold) || self == .enter(.handsFree) }
+        var isListening: Bool { self == .enter(.hold) || self == .enter(.handsFree) || self == .enter(.askAgain) }
     }
 
     struct Cue: Equatable {
@@ -52,6 +52,9 @@ extension PillFrames {
         private static let interruption: TimeInterval = 0.12
         private static let leavingInterruption: TimeInterval = 0.14
         private static let dissolvingInterruption: TimeInterval = 0.3
+        private static let openingInterruption: TimeInterval = 0.2
+        private static let streaming: TimeInterval = 1.6
+        private static let longStreaming: TimeInterval = 2.6
 
         private static let steps = [
             Step(transition: "appear-hold", change: .enter(.hold)),
@@ -75,6 +78,16 @@ extension PillFrames {
             Step(transition: "processing-error", change: .enter(.error)),
             Step(transition: "error-hold", change: .enter(.hold)),
             Step(transition: "hold-hide", change: .hide),
+            Step(transition: "appear-processing", change: .enter(.processing)),
+            Step(transition: "processing-answer", change: .enter(.answer), dwell: streaming),
+            Step(transition: "answer-ask-again", change: .enter(.askAgain)),
+            Step(transition: "ask-again-think-again", change: .enter(.thinkAgain)),
+            Step(transition: "think-again-answer-again", change: .enter(.answerAgain), dwell: streaming),
+            Step(transition: "answer-again-long-answer", change: .enter(.longAnswer), dwell: longStreaming),
+            Step(transition: "long-answer-close-answer", change: .enter(.closeAnswer)),
+            Step(transition: "appear-processing", change: .enter(.processing)),
+            Step(transition: "processing-answer", change: .enter(.answer), dwell: openingInterruption),
+            Step(transition: "answer-close-answer", change: .enter(.closeAnswer)),
         ]
 
         static let cues: [Cue] = steps.indices.map { index in
