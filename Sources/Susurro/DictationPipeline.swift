@@ -68,53 +68,41 @@ struct DictationPipeline {
         }
     }
 
-    /// With a selection, the instruction transforms it. Without one, the model picks which
-    /// saved datum or snippet to insert from their names, and the value is pasted locally.
-    func runCommand(recording: Recording, selection: CommandSelection?, field: FieldKind = .unknown,
+    /// Command Mode with nothing selected: the model picks which saved datum or snippet to
+    /// insert from their names, and the value is pasted locally.
+    func runCommand(recording: Recording, field: FieldKind = .unknown,
                     vault: KeychainVault = KeychainVault()) async -> DictationOutcome {
-        defer { recording.removeFile() }
-        let client = GroqClient(config: config)
         let instruction: String
         do {
-            (instruction, _) = try await transcribeAndScreen(recording: recording, client: client)
+            instruction = try await transcribeInstruction(recording)
         } catch {
             return .failed(error)
         }
         guard !instruction.isEmpty else { return .empty }
-        guard let selection else {
-            return await insertSavedItem(asked: instruction, into: field, from: vault, client: client)
-        }
+        return await insertSavedItem(asked: instruction, into: field, from: vault, client: GroqClient(config: config))
+    }
 
-        // Unlike dictation, a failed command must never overwrite the user's selected text
-        // with the raw spoken instruction.
-        do {
-            let reply = try await withFallback(provider: config.commandProvider, model: config.commandModel) { model in
-                try await client.transform(selection: selection.text, instruction: instruction,
-                                           provider: config.commandProvider, model: model)
-            }
-            guard let transformed = Self.normalizeCommandOutput(reply) else { throw EmptyRefinement() }
-            let html: String?
-            let customData: [(NSPasteboard.PasteboardType, Data)]
-            switch selection.format {
-            case .plainText:
-                html = nil
-                customData = []
-            case .html:
-                html = RichTextBridge.markdownToHTML(transformed)
-                customData = []
-            case .slackQuill:
-                let delta = RichTextBridge.markdownToQuillDelta(transformed)
-                let pickle = RichTextBridge.encodeWebCustomData([
-                    ("public.utf8-plain-text", transformed),
-                    (RichTextBridge.slackTextyKey, delta),
-                ])
-                html = nil
-                customData = [(RichTextBridge.webCustomDataType, pickle)]
-            }
-            return await deliver(transformed, html: html, customData: customData, after: nil, refinerFailure: nil)
-        } catch {
-            NSLog("[Susurro] command failed: %@", error.localizedDescription)
-            return .failed(error)
+    /// Command Mode's spoken instruction; the recording is gone once heard.
+    func transcribeInstruction(_ recording: Recording) async throws -> String {
+        defer { recording.removeFile() }
+        return try await transcribeAndScreen(recording: recording, client: GroqClient(config: config)).text
+    }
+
+    /// Pastes a rewrite over the selection in the selection's own format, so lists and bold
+    /// survive in rich editors and in Slack's.
+    func deliverReplacement(_ text: String, as format: CommandSelection.Format) async -> DictationOutcome {
+        switch format {
+        case .plainText:
+            return await deliver(text, after: nil, refinerFailure: nil)
+        case .html:
+            return await deliver(text, html: RichTextBridge.markdownToHTML(text), after: nil, refinerFailure: nil)
+        case .slackQuill:
+            let pickle = RichTextBridge.encodeWebCustomData([
+                ("public.utf8-plain-text", text),
+                (RichTextBridge.slackTextyKey, RichTextBridge.markdownToQuillDelta(text)),
+            ])
+            return await deliver(text, customData: [(RichTextBridge.webCustomDataType, pickle)],
+                                 after: nil, refinerFailure: nil)
         }
     }
 

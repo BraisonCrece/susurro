@@ -89,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotkey.onLatch = { [weak self] in self?.send(.latch) }
         hotkey.onCancel = { [weak self] in self?.send(.cancel) }
         hotkey.start()
+        pill.onCloseAnswer = { [weak self] in self?.send(.answerClosed) }
         listenForRecalls()
         listenForCommandMode()
         prewarmRecorder()
@@ -320,13 +321,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .command:
             if let selection = directSelection {
                 send(.speechCaptured)
-                runCommand(recording, selection: selection)
+                ask(recording, about: selection)
             } else {
                 resolveCommandSelectionAndRun(recording)
             }
         case .followUp:
-            recording.removeFile()
-            send(.finished)
+            send(.speechCaptured)
+            followUp(recording)
         }
     }
 
@@ -350,11 +351,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch result {
             case .selected(let selection):
                 self.send(.speechCaptured)
-                self.runCommand(recording, selection: selection)
+                self.ask(recording, about: selection)
             case .none:
                 // Nothing selected: the instruction may ask to insert a saved datum or snippet.
                 self.send(.speechCaptured)
-                self.runCommand(recording, selection: nil, field: field)
+                self.runCommand(recording, field: field)
             case .forbidden:
                 recording.removeFile()
                 self.send(.reject("Campo protegido"))
@@ -390,11 +391,104 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func runCommand(_ recording: Recording, selection: CommandSelection?, field: FieldKind = .unknown) {
+    private func runCommand(_ recording: Recording, field: FieldKind) {
         let pipeline = DictationPipeline(config: config)
         Task {
-            let outcome = await pipeline.runCommand(recording: recording, selection: selection, field: field)
+            let outcome = await pipeline.runCommand(recording: recording, field: field)
             await MainActor.run { self.finish(with: outcome) }
+        }
+    }
+
+    // MARK: - Answer card
+
+    /// The model rewrites the selection, pasted only once the rewrite is whole, or answers
+    /// about it in the card as the answer streams in.
+    private func ask(_ recording: Recording, about selection: CommandSelection) {
+        stream(recording, in: AnswerThread(selection: selection.text), site: selection.site,
+               format: selection.format, router: SelectionReply.Router())
+    }
+
+    /// A question over the open card, about the same selection and the answers so far. It
+    /// reads no new selection and is always answered in the card.
+    private func followUp(_ recording: Recording) {
+        guard let thread = answerThread else {
+            recording.removeFile()
+            return send(.finished)
+        }
+        stream(recording, in: thread, site: .readOnly, format: .plainText, router: SelectionReply.Router(inOpenCard: true))
+    }
+
+    private func stream(_ recording: Recording, in thread: AnswerThread, site: SelectionSite,
+                        format: CommandSelection.Format, router: SelectionReply.Router) {
+        let pipeline = DictationPipeline(config: config)
+        answerTask?.cancel()
+        answerTicket += 1
+        let ticket = answerTicket
+        answerTask = Task { [weak self] in
+            var router = router
+            let instruction: String
+            do {
+                instruction = try await pipeline.transcribeInstruction(recording)
+            } catch {
+                await self?.follow(router.fail(Self.describe(error)), of: ticket, error: error)
+                return
+            }
+            guard !instruction.isEmpty else {
+                if self?.answerTicket == ticket { self?.send(.finished) }
+                return
+            }
+            let reply = Reply(pipeline: pipeline, thread: thread, instruction: instruction, format: format)
+            do {
+                for try await event in pipeline.askAboutSelection(in: thread, instruction: instruction, site: site) {
+                    await self?.follow(router.handle(event), of: ticket, reply: reply)
+                }
+                await self?.follow(router.finish(), of: ticket, reply: reply)
+            } catch {
+                await self?.follow(router.fail(Self.describe(error)), of: ticket, reply: reply, error: error)
+            }
+        }
+    }
+
+    private struct Reply {
+        let pipeline: DictationPipeline
+        let thread: AnswerThread
+        let instruction: String
+        let format: CommandSelection.Format
+    }
+
+    /// Only the reply of the latest question reaches the card: a closed card or a newer
+    /// question cancels it, and its ticket keeps any word already on its way out.
+    private func follow(_ steps: [SelectionReply.Router.Step], of ticket: Int, reply: Reply? = nil,
+                        error: Error? = nil) async {
+        guard ticket == answerTicket, !(error is CancellationError) else { return }
+        for step in steps {
+            switch step {
+            case .openCard:
+                guard let reply else { continue }
+                pill.showAnswer(instruction: reply.instruction)
+                answerThread = reply.thread
+                answerThread?.ask(reply.instruction)
+                send(.answerOpened)
+            case .appendToCard(let text):
+                pill.appendAnswer(text)
+                answerThread?.hear(text)
+            case .finishCard:
+                // Unlike a rewrite, an answer is not kept for ⌃⇧V: it was never pasted, the card
+                // copies it, and the last dictation stays the safety net it is.
+                pill.finishAnswer()
+            case .failCard(let reason):
+                NSLog("[Susurro] answer failed: \(error?.localizedDescription ?? reason)")
+                pill.failAnswer(reason)
+                showLastError(reason)
+                send(.failed(reason))
+            case .paste(let text):
+                guard let reply else { continue }
+                finish(with: await reply.pipeline.deliverReplacement(text, as: reply.format))
+            case .fail(let reason):
+                NSLog("[Susurro] command failed: \(error?.localizedDescription ?? reason)")
+                showLastError(reason)
+                send(.failed(reason))
+            }
         }
     }
 
