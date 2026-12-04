@@ -9,12 +9,18 @@ enum PillState: Equatable {
     case commandHandsFree
     case processing
     case failed(String)
+    /// The answer card, sized by `PillLayout.cardSize(answer:showingFailure:)`.
+    case answering(CGSize)
 
     var isListening: Bool {
         switch self {
         case .holding, .handsFree, .commandHolding, .commandHandsFree: true
-        case .processing, .failed: false
+        case .processing, .failed, .answering: false
         }
+    }
+
+    var isAnswer: Bool {
+        if case .answering = self { true } else { false }
     }
 
     var isCommand: Bool {
@@ -33,6 +39,7 @@ enum PillState: Equatable {
         case .commandHandsFree: "Modo comando en manos libres"
         case .processing: "Procesando"
         case .failed(let reason): "Error: \(reason)"
+        case .answering: "Respuesta de Susurro"
         }
     }
 }

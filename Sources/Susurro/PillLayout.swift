@@ -49,6 +49,13 @@ struct PillFailure: Equatable {
     var textSize: CGSize
 }
 
+struct PillCard: Equatable {
+    /// Where the card rests: its content lays out at this size while the glass morphs.
+    var frame: CGRect
+    /// The header and the answer, gone while the glass opens or closes.
+    var presence: Double
+}
+
 struct PillPose: Equatable {
     var drop: CGRect
     var voice: CGRect
@@ -58,6 +65,7 @@ struct PillPose: Equatable {
     var isCommand: Bool
     var marks: [PillMark]
     var failure: PillFailure?
+    var card: PillCard?
 }
 
 struct PillLayout {
@@ -71,7 +79,17 @@ struct PillLayout {
     static let lockSize = CGSize(width: 12, height: 14)
     static let commandSize = CGSize(width: 14, height: 14)
     static let warningSize = CGSize(width: 18, height: 16)
+    static let cardTop: CGFloat = 10
+    static let cardSide: CGFloat = 16
+    static let cardBottom: CGFloat = 16
+    static let cardHeader: CGFloat = 24
+    static let cardHeaderGap: CGFloat = 6
+    static let cardLine: CGFloat = 20
+    static let cardFailureGap: CGFloat = 8
+    static let answerTextWidth = cardWidths.upperBound - 2 * cardSide
 
+    private static let cardWidths: ClosedRange<CGFloat> = 260...440
+    private static let cardMaxHeight: CGFloat = 360
     private static let thickness: CGFloat = 32
     private static let restingHeight: CGFloat = 14
     private static let widest: CGFloat = 300
@@ -92,10 +110,14 @@ struct PillLayout {
 
     let scale: CGFloat
     private let measure: (String) -> CGFloat
+    private let measureAnswer: (String, CGFloat) -> CGSize
 
-    init(scale: CGFloat, measuring measure: @escaping (String) -> CGFloat = { _ in 0 }) {
+    /// `measuringAnswer` lays an answer out in a text column of the given width.
+    init(scale: CGFloat, measuring measure: @escaping (String) -> CGFloat = { _ in 0 },
+         measuringAnswer measureAnswer: @escaping (String, CGFloat) -> CGSize = { _, _ in .zero }) {
         self.scale = scale
         self.measure = measure
+        self.measureAnswer = measureAnswer
     }
 
     static func panelOrigin(onScreenWithVisibleFrame visible: CGRect) -> CGPoint {
@@ -122,7 +144,26 @@ struct PillLayout {
         case .handsFree, .commandHandsFree: listening(showing: Self.lockSize)
         case .processing: processing
         case .failed(let reason): failure(reasonWidth: evenWidth(measure(reason)))
+        case .answering(let size): PillGeometry(voice: card(size))
         }
+    }
+
+    /// The card is as wide as the answer's longest line and as tall as its lines, so a
+    /// streamed answer widens it up to 440 points and then makes it taller.
+    func cardSize(answer: String, showingFailure: Bool) -> CGSize {
+        let text = measureAnswer(answer, Self.answerTextWidth)
+        let width = evenWidth(text.width) + 2 * Self.cardSide
+        let body = max(text.height.rounded(.up), Self.cardLine)
+        let failure = showingFailure ? Self.cardFailureGap + Self.cardLine : 0
+        let height = Self.cardTop + Self.cardHeader + Self.cardHeaderGap + body + failure + Self.cardBottom
+        return CGSize(width: min(max(width, Self.cardWidths.lowerBound), Self.cardWidths.upperBound),
+                      height: min(height, Self.cardMaxHeight))
+    }
+
+    private func card(_ size: CGSize) -> CGRect {
+        let base = Self.pillBand.midY + Self.thickness / 2
+        return CGRect(x: onPixelGrid(Self.panel.midX - size.width / 2), y: onPixelGrid(base - size.height),
+                      width: size.width, height: size.height)
     }
 
     private func listening(showing sign: CGSize) -> PillGeometry {
@@ -191,6 +232,7 @@ struct PillLayout {
 
 extension PillLayout {
     func pose(of scene: PillScene) -> PillPose {
+        guard !scene.state.isAnswer else { return cardPose(of: scene) }
         let rest = geometry(of: scene.state)
         let drop = dropGlass(of: scene, resting: rest)
         return PillPose(
@@ -204,6 +246,17 @@ extension PillLayout {
             isCommand: scene.state.isCommand,
             marks: marks(of: scene, resting: rest),
             failure: failure(of: scene, resting: rest))
+    }
+
+    /// The processing pill that opened into the card, with its inks gone and its glass
+    /// grown into the card, so nothing moves but the glass and the card's own words.
+    private func cardPose(of scene: PillScene) -> PillPose {
+        var pose = pose(of: PillScene(state: .processing, stage: .leaving))
+        let frame = geometry(of: scene.state).voice
+        pose.drop = frame
+        pose.voice = frame
+        pose.card = PillCard(frame: frame, presence: scene.stage == .shown ? 1 : 0)
+        return pose
     }
 
     private func dropGlass(of scene: PillScene, resting rest: PillGeometry) -> CGRect {
@@ -233,7 +286,7 @@ extension PillLayout {
         case .holding, .handsFree, .commandHolding, .commandHandsFree:
             scene.isFlattened ? flattened(rest.bars) : hearing(rest.bars)
         case .processing: waving(rest.dots)
-        case .failed: waving(dots(in: rest.voice)).map(\.stilled)
+        case .failed, .answering: waving(dots(in: rest.voice)).map(\.stilled)
         }
         guard !scene.showsVoiceInk else { return marks }
         let room = rest.voice.shrunk(by: Self.unlitInkScale)
