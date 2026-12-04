@@ -8,7 +8,7 @@ struct PillCardActions {
 
 /// The answer card's content, laid out at the glass's frame as it moves.
 struct AnswerCard: View {
-    private static let oldAnswerLeaving = Animation.easeOut(duration: 0.12)
+    static let oldAnswerLeaves: TimeInterval = 0.12
     let answer: PillAnswer
     /// The answer's room once the card stops moving.
     let restingHeight: CGFloat
@@ -28,7 +28,8 @@ struct AnswerCard: View {
                     .opacity(answer.isQuiet ? 0.35 : 1)
                     .animation(.easeOut(duration: 0.2), value: answer.isQuiet)
                     .id(answer.generation)
-                    .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(Self.oldAnswerLeaving)))
+                    .transition(.asymmetric(insertion: .identity,
+                                            removal: .opacity.animation(.easeOut(duration: Self.oldAnswerLeaves))))
             }
             if let failure = answer.failure {
                 FailureLine(reason: failure)

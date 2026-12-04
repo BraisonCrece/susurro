@@ -56,6 +56,41 @@ final class PillAnswerTests: XCTestCase {
         XCTAssertEqual(answer.generation, first + 1)
     }
 
+    func testANewAnswerInTheOpenCardHoldsItsWordsUntilTheOldOneHasLeft() {
+        let answer = PillAnswer()
+        answer.ask("Tradúcelo")
+        answer.append("Hola")
+        XCTAssertFalse(answer.isHolding)
+        answer.ask("¿Y en inglés?", holdingUntilTheOldAnswerLeaves: true)
+        answer.append("Hel")
+        answer.append("lo")
+        answer.complete()
+        XCTAssertTrue(answer.isHolding)
+        XCTAssertEqual(answer.instruction, "¿Y en inglés?")
+        XCTAssertEqual(answer.text, "")
+        XCTAssertFalse(answer.release(answer.generation - 1))
+        XCTAssertEqual(answer.text, "")
+        XCTAssertTrue(answer.release(answer.generation))
+        XCTAssertFalse(answer.isHolding)
+        XCTAssertEqual(answer.text, "Hello")
+        XCTAssertTrue(answer.isComplete)
+        answer.append("!")
+        XCTAssertEqual(answer.text, "Hello!")
+        XCTAssertFalse(answer.release(answer.generation))
+    }
+
+    func testAQuestionAskedWhileWordsAreHeldDropsThem() {
+        let answer = PillAnswer()
+        answer.ask("Tradúcelo", holdingUntilTheOldAnswerLeaves: true)
+        answer.append("Hola")
+        let held = answer.generation
+        answer.ask("¿Y en inglés?", holdingUntilTheOldAnswerLeaves: true)
+        XCTAssertFalse(answer.release(held))
+        answer.append("Hello")
+        XCTAssertTrue(answer.release(answer.generation))
+        XCTAssertEqual(answer.text, "Hello")
+    }
+
     func testACancelledFollowUpBringsTheAnswerBack() {
         let answer = PillAnswer()
         answer.ask("Explícamelo")

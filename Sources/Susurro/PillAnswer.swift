@@ -20,7 +20,10 @@ final class PillAnswer {
     private(set) var isCopied = false
     /// Counts the questions: each starts a new answer, and the previous one leaves the card.
     private(set) var generation = 0
+    /// The words that arrive while the previous answer leaves wait for it to be gone.
+    private(set) var isHolding = false
     private var markdown = ""
+    @ObservationIgnored private var held = ""
     private var copies = 0
 
     var text: String { AnswerMarkdown.text(of: markdown) }
@@ -28,17 +31,33 @@ final class PillAnswer {
     var isQuiet: Bool { header != .asked }
     var canCopy: Bool { !text.isEmpty }
 
-    func ask(_ instruction: String) {
+    func ask(_ instruction: String, holdingUntilTheOldAnswerLeaves holds: Bool = false) {
         generation += 1
         self.instruction = instruction
         markdown = ""
+        held = ""
+        isHolding = holds
         header = .asked
         failure = nil
         isComplete = false
     }
 
     func append(_ chunk: String) {
-        markdown += chunk
+        if isHolding {
+            held += chunk
+        } else {
+            markdown += chunk
+        }
+    }
+
+    /// Shows the held words. Only the latest question's release counts.
+    @discardableResult
+    func release(_ generation: Int) -> Bool {
+        guard generation == self.generation, isHolding else { return false }
+        isHolding = false
+        markdown += held
+        held = ""
+        return true
     }
 
     func complete() {

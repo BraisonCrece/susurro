@@ -98,10 +98,15 @@ final class GlassPill {
 
     // MARK: - Answer card
 
-    /// Opens the card out of whatever the pill shows, or starts a new answer in the open card.
+    /// Opens the card out of whatever the pill shows, or starts a new answer in the open card,
+    /// whose words wait until the old answer has left.
     func showAnswer(instruction: String) {
-        changeHeader { answer.ask(instruction) }
+        let replacing = lifecycle.showsCard
+        changeHeader { answer.ask(instruction, holdingUntilTheOldAnswerLeaves: replacing) }
         presentAnswer()
+        guard replacing else { return }
+        let generation = answer.generation
+        after(AnswerCard.oldAnswerLeaves) { pill in pill.releaseAnswer(generation) }
     }
 
     func appendAnswer(_ text: String) {
@@ -151,11 +156,16 @@ final class GlassPill {
         withAnimation(curve.animation, change)
     }
 
-    /// While the answer streams in, the card keeps its width and only grows; once whole, it
-    /// settles into its size in one move.
+    private func releaseAnswer(_ generation: Int) {
+        guard answer.release(generation), lifecycle.showsCard else { return }
+        presentAnswer()
+    }
+
+    /// While the answer streams in, the card keeps its width and only grows; once whole and
+    /// shown, it settles into its size in one move.
     private func presentAnswer() {
         let failing = answer.failure != nil
-        let size = answer.isComplete
+        let size = answer.isComplete && !answer.isHolding
             ? cardLayout.cardSize(answer: answer.text, showingFailure: failing)
             : cardLayout.streamingCardSize(answer: answer.text, showingFailure: failing, growingFrom: shownCard)
         show(.answering(size))
