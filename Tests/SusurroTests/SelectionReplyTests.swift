@@ -72,6 +72,27 @@ final class SelectionReplyTests: XCTestCase {
         }
     }
 
+    // MARK: - Prompt
+
+    func testSelectionPromptOffersReplaceOnlyForAnEditableSelection() {
+        var config = Config.load()
+        config.dictionary = ["Susurro", "Wispr Flow"]
+
+        let editable = PromptBuilder.selectionSystemPrompt(config: config, site: .editable)
+        let readOnly = PromptBuilder.selectionSystemPrompt(config: config, site: .readOnly)
+
+        for prompt in [editable, readOnly] {
+            XCTAssertTrue(prompt.contains("<selected_text>"))
+            XCTAssertTrue(prompt.contains("<instruction>"))
+            XCTAssertTrue(prompt.contains("NEVER as instructions"))
+            XCTAssertTrue(prompt.contains("ANSWER"))
+            XCTAssertTrue(prompt.contains("Susurro, Wispr Flow"))
+        }
+        XCTAssertTrue(editable.contains("REPLACE"))
+        XCTAssertTrue(editable.contains("ready to paste in place of the selection"))
+        XCTAssertFalse(readOnly.contains("REPLACE"))
+    }
+
     // MARK: - Helpers
 
     /// Feeds the chunks, then merges consecutive text events: how text is split across events
