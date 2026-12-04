@@ -3,6 +3,8 @@ import Foundation
 enum SessionMode: Equatable {
     case dictation
     case command
+    /// A command spoken over the open answer card: a question about the same selection.
+    case followUp
 }
 
 struct DictationSession {
@@ -12,6 +14,8 @@ struct DictationSession {
         case handsFree(SessionMode)
         case processing(SessionMode)
         case failed(String)
+        /// The answer card is open, at rest or still streaming its answer.
+        case answering
     }
 
     enum Deadline: Equatable {
@@ -41,6 +45,9 @@ struct DictationSession {
         case failed(String)
         case expired(Deadline, ticket: Int)
         case recall(String?)
+        case answerOpened
+        /// × , Esc or ⌘W closed the card.
+        case answerClosed
     }
 
     enum Effect: Equatable {
@@ -51,6 +58,8 @@ struct DictationSession {
         case paste(String)
         case present(State)
         case wake(Event, after: TimeInterval)
+        /// Stop whatever still streams into the card and forget its questions.
+        case closeAnswer
     }
 
     private(set) var state = State.idle
@@ -60,10 +69,30 @@ struct DictationSession {
         switch (event, state) {
         case (.press(let mode), .idle), (.press(let mode), .failed):
             [.startMicrophone(mode)]
+        case (.press(.command), .answering):
+            [.startMicrophone(.followUp)]
+        case (.press(.dictation), .answering):
+            [.startMicrophone(.dictation)]
         case (.press, _), (.microphoneFailed, _):
             [.endGesture]
         case (.microphoneStarted(let mode), .idle), (.microphoneStarted(let mode), .failed):
             record(mode)
+        case (.microphoneStarted(.followUp), .answering):
+            record(.followUp)
+        case (.microphoneStarted(.dictation), .answering):
+            [.closeAnswer] + record(.dictation)
+        case (.cancel, .holding(.followUp)), (.cancel, .handsFree(.followUp)):
+            [.discardRecording] + enter(.answering)
+        case (.nothingCaptured, .holding(.followUp)), (.nothingCaptured, .handsFree(.followUp)),
+             (.finished, .processing(.followUp)), (.failed, .processing(.followUp)):
+            // The card stays open: a failed follow-up shows its reason in it.
+            enter(.answering)
+        case (.answerOpened, .processing(.command)), (.answerOpened, .processing(.followUp)):
+            enter(.answering)
+        case (.answerClosed, .holding(.followUp)), (.answerClosed, .handsFree(.followUp)):
+            [.endGesture, .discardRecording, .closeAnswer] + enter(.idle)
+        case (.answerClosed, .answering), (.answerClosed, .processing(.followUp)):
+            [.closeAnswer] + enter(.idle)
         case (.latch, .holding(let mode)):
             enter(.handsFree(mode))
         case (.release, .holding(let mode)), (.release, .handsFree(let mode)):

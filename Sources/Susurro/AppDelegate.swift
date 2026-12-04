@@ -34,12 +34,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// net for "pasted over it" / "the app ate the paste".
     private var lastDictation: String?
     private var pendingCommandSelection: CommandSelection?
+    /// What streams into the answer card, its ticket (a reply from an older one never lands
+    /// in the card) and the questions asked while the card stays open.
+    private var answerTask: Task<Void, Never>?
+    private var answerTicket = 0
+    private var answerThread: AnswerThread?
 
     private func icon(for state: DictationSession.State) -> NSImage? {
         switch state {
         case .holding, .handsFree: recordingIcon
         case .failed: errorIcon
-        case .idle, .processing: idleIcon
+        case .idle, .processing, .answering: idleIcon
         }
     }
 
@@ -55,6 +60,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .handsFree(.dictation): pill.showHandsFree()
         case .holding(.command): pill.showCommandHolding()
         case .handsFree(.command): pill.showCommandHandsFree()
+        case .holding(.followUp), .handsFree(.followUp): pill.listenForFollowUp()
+        case .processing(.followUp): pill.thinkAboutFollowUp()
+        case .answering: pill.cancelFollowUp()
         case .processing: pill.showProcessing()
         case .failed(let reason):
             pill.showError(reason)
@@ -228,7 +236,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .paste(let text): paste(text)
         case .present(let state): present(state)
         case .wake(let event, let delay): send(event, after: delay)
+        case .closeAnswer: closeAnswer()
         }
+    }
+
+    private func closeAnswer() {
+        answerTicket += 1
+        answerTask?.cancel()
+        answerTask = nil
+        answerThread = nil
     }
 
     private func startMicrophone(for mode: SessionMode) {
@@ -273,6 +289,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func discardRecording() {
         pendingCommandSelection = nil
         recorder.stop()?.removeFile()
+        // A cancelled follow-up leaves the card open with its answer back.
+        guard session.state != .answering else { return }
         pill.cancel()
     }
 
@@ -306,6 +324,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 resolveCommandSelectionAndRun(recording)
             }
+        case .followUp:
+            recording.removeFile()
+            send(.finished)
         }
     }
 
