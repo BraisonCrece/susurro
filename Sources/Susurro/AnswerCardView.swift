@@ -283,10 +283,16 @@ final class AnswerScrollView: NSScrollView {
             common += 1
         }
         let start = old.paragraphRange(for: NSRange(location: common, length: 0)).location
+        // An edit of the storage moves the selection to its end; the reader's selection stays.
+        let selection = textView.selectedRanges.map(\.rangeValue)
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: start, length: old.length - start),
                                   with: next.attributedSubstring(from: NSRange(location: start, length: new.length - start)))
         storage.endEditing()
+        textView.selectedRanges = selection.map { range in
+            let location = min(range.location, new.length)
+            return NSValue(range: NSRange(location: location, length: min(range.length, new.length - location)))
+        }
     }
 
     /// The text sits at the top of the clip view, as tall as its lines, whatever size the

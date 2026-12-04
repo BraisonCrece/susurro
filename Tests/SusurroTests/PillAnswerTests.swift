@@ -122,6 +122,49 @@ final class AnswerTextViewTests: XCTestCase {
     }
 }
 
+@MainActor
+final class AnswerScrollViewTests: XCTestCase {
+    private let answer = "Hola **mundo**, ¿qué tal?\n\n- uno\n- **dos** y\n  - tres\n\nFin.\nOtra línea"
+
+    func testStreamingInRendersExactlyTheWholeAnswerAndKeepsASelectionAbove() {
+        let scroll = AnswerScrollView(frame: NSRect(x: 0, y: 0, width: 408, height: 300))
+        var shown = ""
+        for character in answer {
+            shown.append(character)
+            scroll.show(shown)
+            if shown == "Hola **mundo**, ¿qué tal?\n\n" {
+                scroll.textView.setSelectedRange(NSRange(location: 5, length: 5))
+            }
+        }
+        XCTAssertTrue(scroll.textView.attributedString().isEqual(to: AnswerMarkdown.attributed(answer)))
+        XCTAssertEqual(scroll.textView.selectedRange(), NSRange(location: 5, length: 5))
+        scroll.show("Otra respuesta")
+        XCTAssertEqual(scroll.textView.string, "Otra respuesta")
+    }
+
+    func testTheTailIsFollowedUntilTheReaderScrollsUpAndAgainOnceTheyReturn() {
+        let scroll = AnswerScrollView(frame: NSRect(x: 0, y: 0, width: 408, height: 100))
+        let line = "Una línea que llena la tarjeta poco a poco.\n"
+        scroll.show(String(repeating: line, count: 12))
+        XCTAssertEqual(offset(of: scroll), tail(of: scroll))
+        scroll.contentView.scroll(to: .zero)
+        scroll.show(String(repeating: line, count: 14))
+        XCTAssertEqual(offset(of: scroll), 0)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: tail(of: scroll)))
+        scroll.show(String(repeating: line, count: 16))
+        XCTAssertEqual(offset(of: scroll), tail(of: scroll))
+        XCTAssertGreaterThan(tail(of: scroll), 0)
+    }
+
+    private func offset(of scroll: AnswerScrollView) -> CGFloat {
+        scroll.contentView.bounds.minY
+    }
+
+    private func tail(of scroll: AnswerScrollView) -> CGFloat {
+        scroll.textView.frame.height - scroll.contentView.bounds.height
+    }
+}
+
 final class AnswerScrollTests: XCTestCase {
     func testTheEdgesFadeOnlyWhereThereIsMoreToRead() {
         XCTAssertEqual(AnswerScroll.fades(offset: 0, visible: 300, content: 200), AnswerScroll.Fades(top: 0, bottom: 0))
