@@ -59,10 +59,10 @@ Want to transform text you already wrote? Select it in any app, hold **⌥⇧Spa
 for hands-free), and say an instruction (*"tradúcelo al inglés"*, *"hazlo más formal"*,
 *"resúmelo en tres puntos"*). On release, Susurro replaces the selection directly — **⌘Z**
 undoes it natively, and the result is also saved in **⌃⇧V**. Change or disable the shortcut
-in **Configuración…**.
+in **Ajustes… › General**.
 
 Nothing selected? Command Mode types something you saved instead. Add your details under
-**Mis datos** in **Configuración…**:
+**Mis datos** in **Ajustes…**:
 - name and surnames, date of birth, nationality and ID number;
 - emails and phones;
 - addresses with your own names ("Mi casa", "Casa de mi madre", "Residencia fiscal");
@@ -85,7 +85,7 @@ Lost a dictation because no text field had focus? Click into one and press **⌃
 Susurro pastes your last dictation there and leaves it on your clipboard, so you can paste
 it again anywhere. Before your first dictation the pill tells you there is nothing to
 paste yet, and while a dictation is recording or processing the shortcut is ignored, so
-nothing lands in the middle of it. Change or turn off the shortcut in **Configuración…**
+nothing lands in the middle of it. Change or turn off the shortcut in **Ajustes… › General**
 (it is kept in the app's preferences, not in `config.json`); the menu offers the same
 action as **Pegar último dictado**, next to **Copiar último dictado**.
 
@@ -124,7 +124,7 @@ action as **Pegar último dictado**, next to **Copiar último dictado**.
 
 ## Configuration
 
-Open **Configuración…** from the menu bar icon (or ⌘,) to set your API key, the language
+Open **Ajustes…** from the menu bar icon (or ⌘,) to set your API key, the language
 and the models. Everything except **Mis datos** and **Fragmentos** lives in
 `~/.config/susurro/config.json` (created on first launch), which you can also edit by hand —
 restart the app to pick up changes. Those two are personal, so they are kept in a single

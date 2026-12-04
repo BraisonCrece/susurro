@@ -150,7 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .setShortcut(for: .pasteLastDictation)
         menu.addItem(action: "Copiar último dictado", #selector(copyLastDictation),
                      target: self, key: "")
-        menu.addItem(action: "Configuración…", #selector(openSettings), target: self, key: ",")
+        menu.addItem(action: "Ajustes…", #selector(openSettings), target: self, key: ",")
         menu.addItem(action: "Buscar actualizaciones…",
                      #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
                      target: updater, key: "")
