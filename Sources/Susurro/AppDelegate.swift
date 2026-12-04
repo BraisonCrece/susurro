@@ -14,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let onboarding = OnboardingWindowController()
     private var config = Config.load()
     private var session = DictationSession()
+    private lazy var playbackHold = PlaybackHold(media: MediaRemote()) { [unowned self] in
+        config.pauseMediaWhileListening
+    }
 
     /// Sparkle only works inside an .app bundle; in development runs (`swift build` + bare
     /// binary) it stays unstarted and its menu item is a no-op.
@@ -219,7 +222,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Recording pipeline
 
     private func send(_ event: DictationSession.Event) {
-        for effect in session.handle(event) { perform(effect) }
+        let wasListening = session.state.isListening
+        let effects = session.handle(event)
+        if session.state.isListening != wasListening { listeningChanged(to: session.state.isListening) }
+        for effect in effects { perform(effect) }
+    }
+
+    private func listeningChanged(to isListening: Bool) {
+        Task {
+            if isListening {
+                await playbackHold.listeningStarted()
+            } else {
+                await playbackHold.listeningEnded()
+            }
+        }
     }
 
     private func send(_ event: DictationSession.Event, after delay: TimeInterval) {
@@ -630,6 +646,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settings.open(on: section, config: config, vault: loadVault(),
                       saveConfig: saveConfig, saveVault: saveVault, loadVault: loadVault)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard playbackHold.isHolding else { return .terminateNow }
+        Task {
+            await playbackHold.listeningEnded()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {

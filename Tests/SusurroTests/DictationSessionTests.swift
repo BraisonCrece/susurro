@@ -320,6 +320,17 @@ final class DictationSessionTests: XCTestCase {
         XCTAssertEqual(idle.state, .idle)
     }
 
+    func testItListensWhileHoldingOrHandsFreeInEveryMode() {
+        for mode in [SessionMode.dictation, .command, .followUp] {
+            XCTAssertTrue(DictationSession.State.holding(mode).isListening, "holding \(mode)")
+            XCTAssertTrue(DictationSession.State.handsFree(mode).isListening, "hands-free \(mode)")
+            XCTAssertFalse(DictationSession.State.processing(mode).isListening, "processing \(mode)")
+        }
+        for state in [DictationSession.State.idle, .failed(reason), .answering] {
+            XCTAssertFalse(state.isListening, "\(state)")
+        }
+    }
+
     private func assertIgnoresRecalls(_ session: inout DictationSession, line: UInt = #line) {
         let state = session.state
         XCTAssertEqual(session.handle(.recall("Hola")), [], "recall while \(state)", line: line)

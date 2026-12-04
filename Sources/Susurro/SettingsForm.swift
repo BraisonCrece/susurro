@@ -9,6 +9,7 @@ struct SettingsForm: Equatable {
     var languages: [String]
     var useCursorContext: Bool
     var paragraphsInLongDictations: Bool
+    var pauseMediaWhileListening: Bool
     var dictionary: [String]
     var transcriptionModel: String
     var cleanupProvider: LLMProvider {
@@ -27,6 +28,7 @@ struct SettingsForm: Equatable {
         languages = config.languages
         useCursorContext = config.useCursorContext
         paragraphsInLongDictations = config.paragraphsInLongDictations
+        pauseMediaWhileListening = config.pauseMediaWhileListening
         dictionary = config.dictionary
         transcriptionModel = config.transcriptionModel
         cleanupProvider = config.cleanupProvider
@@ -51,6 +53,7 @@ struct SettingsForm: Equatable {
         config.languages = languages
         config.useCursorContext = useCursorContext
         config.paragraphsInLongDictations = paragraphsInLongDictations
+        config.pauseMediaWhileListening = pauseMediaWhileListening
         config.dictionary = dictionary
         config.transcriptionModel = transcriptionModel.trimmed.nonEmpty ?? Config.defaultTranscriptionModel
         if cleanupProvider != .openRouter || config.hasOpenRouterKey {

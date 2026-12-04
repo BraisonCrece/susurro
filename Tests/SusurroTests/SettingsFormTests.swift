@@ -36,6 +36,13 @@ final class SettingsFormTests: XCTestCase {
         XCTAssertFalse(config.useCursorContext)
     }
 
+    func testPausingMediaWhileListeningCanBeTurnedOff() {
+        var form = SettingsForm(saved)
+        XCTAssertTrue(form.pauseMediaWhileListening)
+        form.pauseMediaWhileListening = false
+        XCTAssertFalse(form.applied(to: saved).pauseMediaWhileListening)
+    }
+
     func testAnEmptyGroqKeyKeepsTheSavedOne() {
         var form = SettingsForm(saved)
         form.groqApiKey = "   "

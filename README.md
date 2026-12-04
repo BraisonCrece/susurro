@@ -55,6 +55,10 @@ hands-free until you tap it again. Symbol shortcuts stay safe — a tap that was
 Regretted it mid-sentence? Tap **left ⌥** while recording and the dictation is discarded —
 the audio never leaves your machine.
 
+Music or a video playing? It pauses while Susurro listens and comes back when the
+microphone closes — only what Susurro paused, and only if nothing else started meanwhile.
+Turn it off in **Ajustes… › General** (**Pausar la música mientras hablas**).
+
 Want to ask about some text, or change it? Select it in any app, hold **⌥⇧Space** (or tap it
 for hands-free), and say what you want:
 - **Ask** (*"¿qué significa?"*, *"explícamelo"*, or *"tradúcelo al español"* on a Slack
@@ -133,13 +137,14 @@ action as **Pegar último dictado**, next to **Copiar último dictado**.
 ## Configuration
 
 Open **Ajustes…** from the menu bar icon (or ⌘,). Its panes are **General** (languages,
-cursor context, paragraphs and shortcuts), **Diccionario**, **Mis datos**, **Fragmentos** and
-**Modelos** (API keys and models). Changes apply as you make them; there is no Save button,
-and an emptied Groq key or an OpenRouter model without its key waits until it is complete
-instead of breaking dictation. Everything except **Mis datos** and **Fragmentos** lives in
-`~/.config/susurro/config.json` (created on first launch), which you can also edit by hand —
-restart the app to pick up changes. Those two are personal, so they are kept in a single
-Keychain item, «Susurro · Mis datos», and edited only from the settings window:
+cursor context, paragraphs, pausing music and shortcuts), **Diccionario**, **Mis datos**,
+**Fragmentos** and **Modelos** (API keys and models). Changes apply as you make them; there
+is no Save button, and an emptied Groq key or an OpenRouter model without its key waits
+until it is complete instead of breaking dictation. Everything except **Mis datos** and
+**Fragmentos** lives in `~/.config/susurro/config.json` (created on first launch), which you
+can also edit by hand — restart the app to pick up changes. Those two are personal, so they
+are kept in a single Keychain item, «Susurro · Mis datos», and edited only from the settings
+window:
 
 ```json
 {
@@ -156,6 +161,7 @@ still read), `dictionary` (array of terms for the personal dictionary), `correct
 (object mapping habitual mishearings to their exact spelling, e.g. `{"clod": "Claude"}` —
 applied deterministically on whole words, before and independently of the refiner),
 `useCursorContext` (default `true`), `paragraphsInLongDictations` (default `true`),
+`pauseMediaWhileListening` (default `true`),
 `maxCommandSelectionCharacters` (optional character cap for Command Mode; omitted =
 unlimited), and `technicalApps` (array of bundle IDs that trigger
 technical mode). The `GROQ_API_KEY` environment variable is also honored.

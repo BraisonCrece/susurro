@@ -58,6 +58,13 @@ struct GeneralSettings: View {
                 }
             }
 
+            Section("Sonido") {
+                Toggle(isOn: $form.pauseMediaWhileListening) {
+                    Text("Pausar la música mientras hablas")
+                    Text("La música o el vídeo que suene se pausa mientras dictas y vuelve al terminar")
+                }
+            }
+
             Section {
                 LabeledContent("Dictar", value: "⌥ derecho")
                 KeyboardShortcuts.Recorder(for: .commandMode) {

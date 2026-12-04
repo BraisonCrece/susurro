@@ -16,6 +16,13 @@ struct DictationSession {
         case failed(String)
         /// The answer card is open, at rest or still streaming its answer.
         case answering
+
+        var isListening: Bool {
+            switch self {
+            case .holding, .handsFree: true
+            case .idle, .processing, .failed, .answering: false
+            }
+        }
     }
 
     enum Deadline: Equatable {
