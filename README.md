@@ -55,11 +55,19 @@ hands-free until you tap it again. Symbol shortcuts stay safe — a tap that was
 Regretted it mid-sentence? Tap **left ⌥** while recording and the dictation is discarded —
 the audio never leaves your machine.
 
-Want to transform text you already wrote? Select it in any app, hold **⌥⇧Space** (or tap it
-for hands-free), and say an instruction (*"tradúcelo al inglés"*, *"hazlo más formal"*,
-*"resúmelo en tres puntos"*). On release, Susurro replaces the selection directly — **⌘Z**
-undoes it natively, and the result is also saved in **⌃⇧V**. Change or disable the shortcut
-in **Ajustes… › General**.
+Want to ask about some text, or change it? Select it in any app, hold **⌥⇧Space** (or tap it
+for hands-free), and say what you want:
+- **Ask** (*"¿qué significa?"*, *"explícamelo"*, or *"tradúcelo al español"* on a Slack
+  message or a web page) and the answer streams into a card that opens out of the pill.
+  Select part of it or copy it all with **⌘C** or the copy button (bold and lists survive the
+  paste), and close it with **Esc** or **×**. Hold **⌥⇧Space** again with the card open to
+  follow up (*"¿y en inglés?"*); right ⌥ closes it and starts a dictation.
+- **Ask for a change** in a text field (*"pásalo a alemán"*, *"hazlo más formal"*) and
+  Susurro replaces the selection once the rewrite is complete — **⌘Z** undoes it natively,
+  and the result is also saved in **⌃⇧V**.
+
+Text you can't edit is only ever answered about, and a failed request never touches your
+text. Change or disable the shortcut in **Ajustes… › General**.
 
 Nothing selected? Command Mode types something you saved instead. Add your details under
 **Mis datos** in **Ajustes…**:

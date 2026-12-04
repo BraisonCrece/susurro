@@ -148,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(disabled: version.map { "Susurro \($0)" } ?? "Susurro")
         menu.addItem(.separator())
         menu.addItem(disabled: "Mantén ⌥ derecho para dictar; un tap lo deja abierto")
-        menu.addItem(disabled: "⌥⇧Espacio transforma el texto seleccionado (Modo comando)")
+        menu.addItem(disabled: "⌥⇧Espacio responde sobre el texto seleccionado o lo transforma (Modo comando)")
         menu.addItem(disabled: "⌥ izquierdo cancela el dictado en curso")
         lastErrorItem.isEnabled = false
         lastErrorItem.isHidden = true
