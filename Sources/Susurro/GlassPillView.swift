@@ -5,19 +5,25 @@ struct GlassPillView: View {
     let display: PillDisplay
     let level: PillLevel
     let rhythm: PillRhythm
+    let answer: PillAnswer
+    let actions: PillCardActions
     @Namespace private var glassIDs
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         ZStack {
-            glassLayer
-            inkLayer
+            ZStack {
+                glassLayer
+                inkLayer
+            }
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(display.scene?.state.accessibilityLabel ?? "")
+            .accessibilityHidden(display.scene == nil || pose?.card != nil)
+            cardLayer
         }
         .panelSized()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(display.scene?.state.accessibilityLabel ?? "")
-        .accessibilityHidden(display.scene == nil)
     }
 
     private var glassLayer: some View {
@@ -45,6 +51,30 @@ struct GlassPillView: View {
         .foregroundStyle(ink)
     }
 
+    /// The card's content rests at its final size while its top rides the glass as it opens,
+    /// grows and closes, and the glass outline clips it.
+    private var cardLayer: some View {
+        ZStack(alignment: .topLeading) {
+            if let pose, let card = pose.card {
+                AnswerCard(answer: answer, level: level, rhythm: pace, waveStart: display.waveStart,
+                           reducesMotion: display.reducesMotion, actions: actions)
+                    .frame(width: card.frame.width, height: card.frame.height)
+                    .transaction(value: card.frame.size) { $0.animation = nil }
+                    .presence(card.presence, rising: display.reducesMotion ? 0 : 4)
+                    .offset(x: card.frame.minX, y: card.frame.minY)
+                    .transition(.offset(y: display.reducesMotion ? 0 : PillLayout.pillTop - card.frame.minY))
+            }
+        }
+        .frame(width: PillLayout.panel.width, height: PillLayout.panel.height, alignment: .topLeading)
+        .mask {
+            if let pose, !display.reducesMotion {
+                GlassOutline(pose: pose)
+            } else {
+                Rectangle()
+            }
+        }
+    }
+
     private func glass(_ part: String, at frame: CGRect) -> some View {
         let id = "\(identity)-\(part)"
         return Color.clear.liquidGlass(id: id, at: frame, in: glassIDs).id(id)
@@ -56,7 +86,8 @@ struct GlassPillView: View {
 
     private var identity: String {
         guard display.reducesMotion, let state = display.scene?.state else { return "pill" }
-        return state.isListening ? "listening" : "\(state)"
+        if state.isListening { return "listening" }
+        return state.isAnswer ? "answer" : "\(state)"
     }
 
     private var ink: Color {
@@ -219,6 +250,7 @@ enum PillReason {
 
 private struct Presence: ViewModifier, Animatable {
     var level: Double
+    let rise: CGFloat
 
     var animatableData: Double {
         get { level }
@@ -226,15 +258,24 @@ private struct Presence: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        content.opacity(level * level)
+        content
+            .opacity(level * level)
+            .offset(y: (1 - level) * rise)
+    }
+}
+
+extension View {
+    /// Ink fades in and out on the square of its level; `rising` lifts it into place.
+    func presence(_ level: Double, rising rise: CGFloat = 0) -> some View {
+        modifier(Presence(level: level, rise: rise))
+    }
+
+    func inkShadow() -> some View {
+        shadow(color: .black.opacity(0.3), radius: 0.75, y: 0.5)
     }
 }
 
 private extension View {
-    func presence(_ level: Double) -> some View {
-        modifier(Presence(level: level))
-    }
-
     func panelSized() -> some View {
         frame(width: PillLayout.panel.width, height: PillLayout.panel.height)
     }
@@ -248,10 +289,6 @@ private extension View {
         frame(width: natural.width, height: natural.height)
             .scaleEffect(slot.height / natural.height)
             .position(x: slot.midX, y: slot.midY)
-    }
-
-    func inkShadow() -> some View {
-        shadow(color: .black.opacity(0.3), radius: 0.75, y: 0.5)
     }
 
     func liquidGlass(id: String, at frame: CGRect, in namespace: Namespace.ID) -> some View {

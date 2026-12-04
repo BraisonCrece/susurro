@@ -7,10 +7,13 @@ enum AnswerMarkdown {
     static let font = NSFont.systemFont(ofSize: 14)
     static let boldFont = NSFont.systemFont(ofSize: 14, weight: .semibold)
     static let ink = NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .white : .black }
-    /// The pill's ink shadow (black at 0.3, 0.75 pt soft, 0.5 pt down) in AppKit's terms.
+    /// The pill's ink shadow (black at 0.3, 0.75 pt soft, 0.5 pt down) in AppKit's terms. As
+    /// in the mockup, black text on light glass goes without it: there it only smudges.
     static let inkShadow: NSShadow = {
         let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.3)
+        shadow.shadowColor = NSColor(name: nil) {
+            $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black.withAlphaComponent(0.3) : .clear
+        }
         shadow.shadowBlurRadius = 1.5
         shadow.shadowOffset = NSSize(width: 0, height: -0.5)
         return shadow

@@ -1,6 +1,16 @@
 import AppKit
 
 final class GlassPillPanel: NSPanel {
+    private static let escapeKeyCode: UInt16 = 53
+
+    /// Only the answer card takes clicks, and the keyboard once its text is clicked: a
+    /// click on a button leaves the app in front with the keyboard, and the panel never
+    /// activates Susurro.
+    var showsCard = false {
+        didSet { ignoresMouseEvents = !showsCard }
+    }
+    var onClose: () -> Void = {}
+
     init() {
         super.init(contentRect: PillLayout.panel,
                    styleMask: [.borderless, .nonactivatingPanel],
@@ -11,14 +21,30 @@ final class GlassPillPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         hidesOnDeactivate = false
         ignoresMouseEvents = true
+        becomesKeyOnlyIfNeeded = true
+        autorecalculatesKeyViewLoop = true
         isOpaque = false
         backgroundColor = .clear
         alphaValue = 1
         hasShadow = false
     }
 
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { showsCard }
     override var canBecomeMain: Bool { false }
+
+    /// Esc closes the card wherever its focus sits: the text view alone hears it only as the
+    /// first responder. Keys typed while a card closes are dropped instead of beeping.
+    override func sendEvent(_ event: NSEvent) {
+        guard event.type == .keyDown else { return super.sendEvent(event) }
+        guard showsCard else { return }
+        guard event.keyCode == Self.escapeKeyCode else { return super.sendEvent(event) }
+        onClose()
+    }
+
+    /// ⌘W closes the card, as it closes any Mac window.
+    override func performClose(_ sender: Any?) {
+        if showsCard { onClose() }
+    }
 
     func place(on screen: NSScreen?) {
         guard let screen else { return }

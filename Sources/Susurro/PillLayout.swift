@@ -125,6 +125,9 @@ struct PillLayout {
         return CGPoint(x: (visible.midX - panel.width / 2).rounded(), y: (visible.minY + restingHeight - glassBottom).rounded())
     }
 
+    /// The top of the resting pill's glass, where the card's content starts as it opens.
+    static var pillTop: CGFloat { pillBand.midY - thickness / 2 }
+
     static var flatBarHeight: CGFloat { bar.width }
 
     static var tallestBar: CGFloat { bar.height }

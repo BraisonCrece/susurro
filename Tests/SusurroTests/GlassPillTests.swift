@@ -106,6 +106,38 @@ final class PillStateTests: XCTestCase {
 }
 
 @MainActor
+final class GlassPillPanelCardTests: XCTestCase {
+    func testOnlyAShownCardTakesTheMouseAndMayBecomeKeyAndOnlyWhenItsTextNeedsIt() {
+        let panel = GlassPillPanel()
+        XCTAssertTrue(panel.becomesKeyOnlyIfNeeded)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertFalse(panel.canBecomeKey)
+        panel.showsCard = true
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertTrue(panel.canBecomeKey)
+        panel.showsCard = false
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertFalse(panel.canBecomeKey)
+    }
+
+    func testEscapeAndCommandWCloseOnlyAShownCard() throws {
+        let panel = GlassPillPanel()
+        var closes = 0
+        panel.onClose = { closes += 1 }
+        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                    windowNumber: panel.windowNumber, context: nil, characters: "\u{1b}",
+                                                    charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        panel.sendEvent(escape)
+        panel.performClose(nil)
+        XCTAssertEqual(closes, 0)
+        panel.showsCard = true
+        panel.sendEvent(escape)
+        panel.performClose(nil)
+        XCTAssertEqual(closes, 2)
+    }
+}
+
+@MainActor
 final class GlassPillPanelSwapTests: XCTestCase {
     func testRearrangedScreensMoveThePillOntoAFreshPanelCarryingTheSameContent() {
         let pill = GlassPill(rhythm: .frozen, motion: .reduced)

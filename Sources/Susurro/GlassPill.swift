@@ -48,17 +48,26 @@ enum PillState: Equatable {
 final class GlassPill {
     private static let log = Logger(subsystem: "com.local.susurro", category: "overlay")
     private static let visibilityAudit: TimeInterval = 0.35
+    private static let copiedFor: TimeInterval = 1.5
     private(set) var panel = GlassPillPanel()
     private let display = PillDisplay()
     private let level = PillLevel()
+    private let answer = PillAnswer()
+    private let cardLayout = PillLayout(scale: 1, measuringAnswer: AnswerMarkdown.size(of:width:))
     private let motion: PillMotionPreference
     private var lifecycle = PillLifecycle()
+    /// The reader closed the card with × or Esc: whatever still feeds it should stop.
+    var onCloseAnswer: (() -> Void)?
 
     init(rhythm: PillRhythm = .live, motion: PillMotionPreference = .system) {
         self.motion = motion
-        let host = NSHostingView(rootView: GlassPillView(display: display, level: level, rhythm: rhythm))
+        let actions = PillCardActions(copy: { [weak self] in self?.copyAnswer() },
+                                      close: { [weak self] in self?.closeFromTheCard() })
+        let host = NSHostingView(rootView: GlassPillView(display: display, level: level, rhythm: rhythm,
+                                                         answer: answer, actions: actions))
         host.sizingOptions = []
         panel.contentView = host
+        panel.onClose = { [weak self] in self?.closeFromTheCard() }
         followDisplayEnvironment()
     }
 
@@ -85,8 +94,81 @@ final class GlassPill {
         Task { @MainActor [weak self] in self?.hear(rms) }
     }
 
+    // MARK: - Answer card
+
+    /// Opens the card out of whatever the pill shows, or starts a new answer in the open card.
+    func showAnswer(instruction: String) {
+        changeHeader { answer.ask(instruction) }
+        presentAnswer()
+    }
+
+    func appendAnswer(_ text: String) {
+        guard lifecycle.showsCard else { return }
+        answer.append(text)
+        presentAnswer()
+    }
+
+    func finishAnswer() {
+        guard lifecycle.showsCard else { return }
+        answer.complete()
+        announce("Respuesta lista", priority: .medium)
+    }
+
+    /// What already arrived stays, with the reason under it.
+    func failAnswer(_ reason: String) {
+        guard lifecycle.showsCard else { return }
+        answer.fail(reason)
+        presentAnswer()
+        announce("Error: \(reason)", priority: .high)
+    }
+
+    /// A follow-up is being recorded: the header hears it and the answer steps back.
+    func listenForFollowUp() {
+        guard lifecycle.showsCard else { return }
+        changeHeader { answer.listen() }
+    }
+
+    func thinkAboutFollowUp() {
+        guard lifecycle.showsCard else { return }
+        display.waveStart = .now + Self.headerChange.duration
+        changeHeader { answer.think() }
+    }
+
+    func cancelFollowUp() {
+        guard lifecycle.showsCard else { return }
+        changeHeader { answer.stopListening() }
+    }
+
+    func closeAnswer() { hide() }
+
+    private static let headerChange = PillCurve.spring(0.25)
+
+    private func changeHeader(_ change: () -> Void) {
+        let curve = motion.reducesMotion ? PillCurve.easeInOut(0.15) : Self.headerChange
+        withAnimation(curve.animation, change)
+    }
+
+    private func presentAnswer() {
+        show(.answering(cardLayout.cardSize(answer: answer.text, showingFailure: answer.failure != nil)))
+    }
+
+    private func copyAnswer() {
+        guard answer.canCopy else { return }
+        answer.copyAll()
+        let copy = withAnimation(Self.headerChange.animation) { answer.markCopied() }
+        after(Self.copiedFor) { pill in
+            withAnimation(Self.headerChange.animation) { pill.answer.clearCopied(copy) }
+        }
+    }
+
+    private func closeFromTheCard() {
+        guard lifecycle.showsCard else { return }
+        hide()
+        onCloseAnswer?()
+    }
+
     private func hear(_ rms: Float) {
-        guard lifecycle.isListening else { return }
+        guard lifecycle.isListening || (lifecycle.showsCard && answer.header == .listening) else { return }
         level.hear(rms)
     }
 
@@ -99,6 +181,7 @@ final class GlassPill {
 
     private func send(_ event: PillLifecycle.Event) {
         for effect in lifecycle.handle(event) { perform(effect) }
+        panel.showsCard = lifecycle.showsCard
     }
 
     private func perform(_ effect: PillLifecycle.Effect) {
@@ -125,14 +208,18 @@ final class GlassPill {
         let stranded = panel
         panel = GlassPillPanel()
         panel.setFrame(stranded.frame, display: false)
+        panel.onClose = stranded.onClose
         panel.contentView = stranded.contentView
         stranded.orderOut(nil)
     }
 
     private func announce(_ state: PillState) {
+        announce(state.accessibilityLabel, priority: .high)
+    }
+
+    private func announce(_ text: String, priority: NSAccessibilityPriorityLevel) {
         NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested,
-                             userInfo: [.announcement: state.accessibilityLabel,
-                                        .priority: NSAccessibilityPriorityLevel.high.rawValue])
+                             userInfo: [.announcement: text, .priority: priority.rawValue])
     }
 
     private func animate(to scene: PillScene, on curve: PillCurve) {
