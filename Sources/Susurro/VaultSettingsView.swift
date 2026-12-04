@@ -258,25 +258,30 @@ private struct BirthDateRow: View {
     }
 }
 
+/// Typed with suggestions rather than picked from a 250-country menu, which runs off the
+/// screen. Stored as the ISO code when the name is a known country.
 private struct CountryPicker: View {
     let title: String
     @Binding var code: String
+    /// What the user typed, kept apart from the stored code so the field never rewrites
+    /// itself mid-typing («es» is also Spain's code).
+    @State private var text: String
 
-    private static let countries: [(code: String, name: String)] = {
-        let spanish = Locale(identifier: "es")
-        return Locale.Region.isoRegions
-            .map(\.identifier)
-            .filter { $0.count == 2 && $0.allSatisfy(\.isLetter) }
-            .compactMap { code in spanish.localizedString(forRegionCode: code).map { (code, $0) } }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }()
+    init(title: String, code: Binding<String>) {
+        self.title = title
+        _code = code
+        _text = State(initialValue: Countries.name(for: code.wrappedValue))
+    }
 
     var body: some View {
-        Picker(title, selection: $code) {
-            Text("—").tag("")
-            ForEach(Self.countries, id: \.code) { country in
-                Text(country.name).tag(country.code)
+        TextField(title, text: $text, prompt: Text("Escribe un país"))
+            .textInputSuggestions {
+                ForEach(Countries.suggestions(for: text, limit: 8), id: \.self) { country in
+                    Text(country).textInputCompletion(country)
+                }
             }
-        }
+            .onChange(of: text) { _, typed in
+                code = Countries.code(forTyped: typed)
+            }
     }
 }
