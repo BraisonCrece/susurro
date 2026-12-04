@@ -89,6 +89,17 @@ final class PillCardPoseTests: XCTestCase {
         }
     }
 
+    func testTheDropDrawsNoGlassOfItsOwnWhileACardShows() {
+        for stage in [PillScene.Stage.forming, .shown, .leaving] {
+            XCTAssertFalse(layout.pose(of: PillScene(state: answering, stage: stage)).drawsDrop, "\(stage)")
+        }
+        for state in [PillState.holding, .handsFree, .processing, .failed("Sin conexión")] {
+            for stage in [PillScene.Stage.budding, .forming, .shown, .leaving] {
+                XCTAssertTrue(layout.pose(of: PillScene(state: state, stage: stage)).drawsDrop, "\(state) \(stage)")
+            }
+        }
+    }
+
     func testTheCardIsAQuietStateThatNeverListens() {
         XCTAssertTrue(answering.isAnswer)
         XCTAssertFalse(answering.isListening)

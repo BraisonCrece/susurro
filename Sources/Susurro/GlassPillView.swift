@@ -30,7 +30,7 @@ struct GlassPillView: View {
         GlassEffectContainer(spacing: PillLayout.dropGap) {
             ZStack {
                 if let pose {
-                    glass("drop", at: pose.drop)
+                    glass("drop", at: pose.drop, drawn: pose.drawsDrop)
                     glass("voice", at: pose.voice)
                 }
             }
@@ -75,9 +75,10 @@ struct GlassPillView: View {
         }
     }
 
-    private func glass(_ part: String, at frame: CGRect) -> some View {
+    /// A glass that is not drawn stays in place, so it can grow out of its neighbour again.
+    private func glass(_ part: String, at frame: CGRect, drawn: Bool = true) -> some View {
         let id = "\(identity)-\(part)"
-        return Color.clear.liquidGlass(id: id, at: frame, in: glassIDs).id(id)
+        return Color.clear.liquidGlass(drawn ? .regular : .identity, id: id, at: frame, in: glassIDs).id(id)
     }
 
     private var pose: PillPose? {
@@ -291,9 +292,9 @@ private extension View {
             .position(x: slot.midX, y: slot.midY)
     }
 
-    func liquidGlass(id: String, at frame: CGRect, in namespace: Namespace.ID) -> some View {
+    func liquidGlass(_ glass: Glass, id: String, at frame: CGRect, in namespace: Namespace.ID) -> some View {
         self.frame(width: frame.width, height: frame.height)
-            .glassEffect(.regular, in: PillGlass.shape)
+            .glassEffect(glass, in: PillGlass.shape)
             .glassEffectID(id, in: namespace)
             .glassEffectTransition(.materialize)
             .position(x: frame.midX, y: frame.midY)

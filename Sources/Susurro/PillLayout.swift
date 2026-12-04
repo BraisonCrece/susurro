@@ -66,6 +66,9 @@ struct PillPose: Equatable {
     var marks: [PillMark]
     var failure: PillFailure?
     var card: PillCard?
+    /// Off while a card shows: the drop keeps the card's frame, to bud out of it again, but the
+    /// card is a single glass.
+    var drawsDrop = true
 }
 
 struct PillLayout {
@@ -259,6 +262,7 @@ extension PillLayout {
         pose.drop = frame
         pose.voice = frame
         pose.card = PillCard(frame: frame, presence: scene.stage == .shown ? 1 : 0)
+        pose.drawsDrop = false
         return pose
     }
 
