@@ -115,6 +115,104 @@ final class SelectionReplyTests: XCTestCase {
         XCTAssertFalse(readOnly.contains("REPLACE"))
     }
 
+    // MARK: - Routing the reply
+
+    func testAnAnswerOpensTheCardStreamsInAndFinishes() {
+        var router = SelectionReply.Router()
+        XCTAssertEqual(router.handle(.mode(.answer)), [.openCard])
+        XCTAssertEqual(router.handle(.text("Ho")), [.appendToCard("Ho")])
+        XCTAssertEqual(router.handle(.text("la")), [.appendToCard("la")])
+        XCTAssertEqual(router.finish(), [.finishCard])
+    }
+
+    func testAReplacementIsPastedOnlyOnceWholeAndTrimmed() {
+        var router = SelectionReply.Router()
+        XCTAssertEqual(router.handle(.mode(.replace)), [])
+        XCTAssertEqual(router.handle(.text("\nAlles klar, ")), [])
+        XCTAssertEqual(router.handle(.text("ich schaue es mir an.\n")), [])
+        XCTAssertEqual(router.finish(), [.paste("Alles klar, ich schaue es mir an.")])
+    }
+
+    func testAFailureNeverPastesAndFailsWhereTheUserIsLooking() {
+        var replacing = SelectionReply.Router()
+        _ = replacing.handle(.mode(.replace))
+        _ = replacing.handle(.text("Alles klar"))
+        XCTAssertEqual(replacing.fail("Sin conexión con el servidor"), [.fail("Sin conexión con el servidor")])
+        let undecided = SelectionReply.Router()
+        XCTAssertEqual(undecided.fail("Groq devolvió HTTP 500"), [.fail("Groq devolvió HTTP 500")])
+        var answering = SelectionReply.Router()
+        _ = answering.handle(.mode(.answer))
+        XCTAssertEqual(answering.fail("Sin conexión con el servidor"), [.failCard("Sin conexión con el servidor")])
+    }
+
+    func testAReplacementOfOnlyBlanksIsAFailure() {
+        var router = SelectionReply.Router()
+        _ = router.handle(.mode(.replace))
+        _ = router.handle(.text(" \n "))
+        XCTAssertEqual(router.finish(), [.fail("el refinador devolvió una respuesta vacía")])
+    }
+
+    func testAFollowUpFailsInsideTheOpenCardEvenBeforeItsAnswerArrives() {
+        let router = SelectionReply.Router(inOpenCard: true)
+        XCTAssertEqual(router.fail("Sin conexión con el servidor"), [.failCard("Sin conexión con el servidor")])
+    }
+
+    // MARK: - Thread of follow-ups
+
+    func testTheThreadKeepsTheSelectionAndEveryQuestionWithWhatItsAnswerSaid() {
+        var thread = AnswerThread(selection: "Kannst du bitte bis Freitag prüfen?")
+        thread.hear("ignorado")
+        thread.ask("Tradúcelo al español")
+        thread.hear("¿Puedes revisarlo ")
+        thread.hear("antes del viernes?")
+        thread.ask("¿Y en inglés?")
+        XCTAssertEqual(thread.selection, "Kannst du bitte bis Freitag prüfen?")
+        XCTAssertEqual(thread.turns, [AnswerThread.Turn(question: "Tradúcelo al español", answer: "¿Puedes revisarlo antes del viernes?"),
+                                      AnswerThread.Turn(question: "¿Y en inglés?", answer: "")])
+    }
+
+    func testAFollowUpIsAlwaysAnsweredWhereverTheSelectionLives() {
+        var thread = AnswerThread(selection: "Vale, lo reviso mañana.")
+        XCTAssertEqual(DictationPipeline.site(asking: thread, about: .editable), .editable)
+        thread.ask("Pásalo a alemán")
+        XCTAssertEqual(DictationPipeline.site(asking: thread, about: .editable), .readOnly)
+    }
+
+    func testAFollowUpPromptOnlyAnswersAndReadsTheEarlierConversation() {
+        var config = Config.load()
+        config.dictionary = ["Susurro"]
+        let followUp = PromptBuilder.selectionSystemPrompt(config: config, site: .readOnly, followingUp: true)
+        XCTAssertTrue(followUp.contains("<conversation>"))
+        XCTAssertTrue(followUp.contains("ANSWER"))
+        XCTAssertFalse(followUp.contains("REPLACE"))
+        XCTAssertTrue(followUp.hasSuffix("Susurro"))
+        XCTAssertFalse(PromptBuilder.selectionSystemPrompt(config: config, site: .readOnly).contains("<conversation>"))
+    }
+
+    func testAFollowUpMessageCarriesTheSelectionTheConversationAndTheNewQuestion() {
+        var thread = AnswerThread(selection: "Kannst du bitte prüfen?")
+        thread.ask("Tradúcelo al español")
+        thread.hear("¿Puedes revisarlo?")
+        XCTAssertEqual(PromptBuilder.followUpUserMessage(thread, instruction: "¿Y en inglés?"), """
+        <selected_text>
+        Kannst du bitte prüfen?
+        </selected_text>
+
+        <conversation>
+        <question>
+        Tradúcelo al español
+        </question>
+        <answer>
+        ¿Puedes revisarlo?
+        </answer>
+        </conversation>
+
+        <instruction>
+        ¿Y en inglés?
+        </instruction>
+        """)
+    }
+
     // MARK: - Pipeline
 
     func testReplyStreamsTheModeThenTheText() async throws {

@@ -85,4 +85,78 @@ enum SelectionReply {
             return text.isEmpty ? [.mode(mode)] : [.mode(mode), .text(text)]
         }
     }
+
+    /// What the reply does as it streams in: an answer shows in the card as it arrives, a
+    /// rewrite is pasted only once it has arrived whole, and a failure never pastes.
+    struct Router {
+        enum Step: Equatable {
+            case openCard
+            case appendToCard(String)
+            case finishCard
+            case failCard(String)
+            case paste(String)
+            case fail(String)
+        }
+
+        private let inOpenCard: Bool
+        private var mode: Mode?
+        private var rewrite = ""
+
+        /// A follow-up's card is already open, so even its early failures show there.
+        init(inOpenCard: Bool = false) {
+            self.inOpenCard = inOpenCard
+        }
+
+        mutating func handle(_ event: Event) -> [Step] {
+            switch event {
+            case .mode(let mode):
+                self.mode = mode
+                return mode == .answer ? [.openCard] : []
+            case .text(let text) where mode == .answer:
+                return [.appendToCard(text)]
+            case .text(let text):
+                rewrite += text
+                return []
+            }
+        }
+
+        mutating func finish() -> [Step] {
+            switch mode {
+            case .answer: return [.finishCard]
+            case .replace:
+                if let text = DictationPipeline.normalizeCommandOutput(rewrite) { return [.paste(text)] }
+                return fail(DictationPipeline.EmptyRefinement().localizedDescription)
+            case nil: return fail(DictationPipeline.EmptyRefinement().localizedDescription)
+            }
+        }
+
+        func fail(_ reason: String) -> [Step] {
+            mode == .answer || inOpenCard ? [.failCard(reason)] : [.fail(reason)]
+        }
+    }
+}
+
+/// The questions asked about one selection while its card stays open, so a follow-up such as
+/// «¿y en inglés?» knows what it refers to. Closing the card forgets it.
+struct AnswerThread: Equatable {
+    struct Turn: Equatable {
+        let question: String
+        var answer: String
+    }
+
+    let selection: String
+    private(set) var turns: [Turn] = []
+
+    init(selection: String) {
+        self.selection = selection
+    }
+
+    mutating func ask(_ question: String) {
+        turns.append(Turn(question: question, answer: ""))
+    }
+
+    mutating func hear(_ text: String) {
+        guard !turns.isEmpty else { return }
+        turns[turns.count - 1].answer += text
+    }
 }

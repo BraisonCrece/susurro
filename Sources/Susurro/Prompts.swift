@@ -113,12 +113,16 @@ enum PromptBuilder {
     """
 
     /// Command Mode over a selection when the model decides between rewriting it and answering
-    /// about it. Its user message is `commandUserMessage`.
-    static func selectionSystemPrompt(config: Config, site: SelectionSite) -> String {
+    /// about it. Its user message is `commandUserMessage`, or `followUpUserMessage` when
+    /// following up on earlier answers.
+    static func selectionSystemPrompt(config: Config, site: SelectionSite, followingUp: Bool = false) -> String {
         var sections = [selectionBasePrompt]
         switch site {
         case .editable: sections.append(selectionEditableBlock)
         case .readOnly: sections.append(selectionReadOnlyBlock)
+        }
+        if followingUp {
+            sections.append(followUpBlock)
         }
         sections.append(selectionAnswerBlock)
         if !config.enforcedVocabulary.isEmpty {
@@ -126,6 +130,31 @@ enum PromptBuilder {
         }
         return sections.joined(separator: "\n\n")
     }
+
+    static func followUpUserMessage(_ thread: AnswerThread, instruction: String) -> String {
+        let conversation = thread.turns
+            .map { "<question>\n\($0.question)\n</question>\n<answer>\n\($0.answer)\n</answer>" }
+            .joined(separator: "\n")
+        return """
+        <selected_text>
+        \(thread.selection)
+        </selected_text>
+
+        <conversation>
+        \(conversation)
+        </conversation>
+
+        <instruction>
+        \(instruction)
+        </instruction>
+        """
+    }
+
+    private static let followUpBlock = """
+    <conversation> holds the questions already asked about this same selection and your \
+    answers, oldest first. The new <instruction> may build on them ("¿y en inglés?", "más \
+    corto"): answer it about the same <selected_text>, in their light.
+    """
 
     private static let selectionBasePrompt = """
     The user selected <selected_text> and spoke <instruction> about it.

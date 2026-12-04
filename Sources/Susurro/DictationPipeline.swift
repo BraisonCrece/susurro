@@ -120,16 +120,26 @@ struct DictationPipeline {
 
     /// The model rewrites the selection or answers about it, and the reply streams in as it is
     /// written. A failed or empty reply ends the stream with an error, so a replacement is only
-    /// safe to paste once the stream has finished.
-    func askAboutSelection(_ selection: String, instruction: String,
+    /// safe to paste once the stream has finished. With earlier questions in the thread, the
+    /// new one follows up on them.
+    func askAboutSelection(in thread: AnswerThread, instruction: String,
                            site: SelectionSite) -> AsyncThrowingStream<SelectionReply.Event, Error> {
         let client = GroqClient(config: config)
         let provider = config.commandProvider
-        let system = PromptBuilder.selectionSystemPrompt(config: config, site: site)
-        let user = PromptBuilder.commandUserMessage(instruction: instruction, selection: selection)
+        let followingUp = !thread.turns.isEmpty
+        let site = Self.site(asking: thread, about: site)
+        let system = PromptBuilder.selectionSystemPrompt(config: config, site: site, followingUp: followingUp)
+        let user = followingUp
+            ? PromptBuilder.followUpUserMessage(thread, instruction: instruction)
+            : PromptBuilder.commandUserMessage(instruction: instruction, selection: thread.selection)
         return selectionReply(site: site) { model in
             client.streamChat(provider: provider, system: system, user: user, model: model)
         }
+    }
+
+    /// A follow-up is always answered: its card is open, and the selection was already asked about.
+    static func site(asking thread: AnswerThread, about site: SelectionSite) -> SelectionSite {
+        thread.turns.isEmpty ? site : .readOnly
     }
 
     /// `askAboutSelection` reading the reply from `chat`, which streams it for a model.
