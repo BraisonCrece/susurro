@@ -93,19 +93,108 @@ final class SelectionReplyTests: XCTestCase {
         XCTAssertFalse(readOnly.contains("REPLACE"))
     }
 
+    // MARK: - Pipeline
+
+    func testReplyStreamsTheModeThenTheText() async throws {
+        let replies = pipeline().selectionReply(site: .editable) { _ in Self.chat(["REPLACE\nHo", "la"]) }
+        let events = try await collect(replies)
+        XCTAssertEqual(events, [.mode(.replace), .text("Hola")])
+    }
+
+    func testRateLimitBeforeTheFirstChunkFallsBackToTheOtherModel() async throws {
+        let replies = pipeline().selectionReply(site: .editable) { model in
+            model == Config.fallbackCleanupModel
+                ? Self.chat(["ANSWER\nDe reserva"])
+                : Self.chat([], failure: GroqClient.ClientError.http(.groq, 429, "TPD"))
+        }
+        let events = try await collect(replies)
+        XCTAssertEqual(events, [.mode(.answer), .text("De reserva")])
+    }
+
+    func testFailureAfterTheFirstChunkIsNeverRetried() async {
+        let replies = pipeline().selectionReply(site: .editable) { model in
+            model == Config.fallbackCleanupModel
+                ? Self.chat(["ANSWER\nOtra respuesta"])
+                : Self.chat(["ANSWER\nHo"], failure: GroqClient.ClientError.http(.groq, 429, "TPD"))
+        }
+        var events: [SelectionReply.Event] = []
+        do {
+            for try await event in replies { events.append(event) }
+            XCTFail("expected the rate limit to surface")
+        } catch {
+            XCTAssertEqual(error as? GroqClient.ClientError, .http(.groq, 429, "TPD"))
+        }
+        XCTAssertEqual(events, [.mode(.answer), .text("Ho")])
+    }
+
+    func testReplyWithoutTextFails() async {
+        for chunks in [[], ["REPLACE\n"], ["ANSWER\n  \n"]] {
+            let replies = pipeline().selectionReply(site: .editable) { _ in Self.chat(chunks) }
+            do {
+                _ = try await collect(replies)
+                XCTFail("expected an empty reply to fail: \(chunks)")
+            } catch {
+                XCTAssertTrue(error is DictationPipeline.EmptyRefinement, "\(chunks): \(error)")
+            }
+        }
+    }
+
+    func testCancellingTheConsumerCancelsTheChat() async {
+        let answered = expectation(description: "first text arrived")
+        let cancelled = expectation(description: "chat cancelled")
+        let replies = pipeline().selectionReply(site: .readOnly) { _ in
+            AsyncThrowingStream { continuation in
+                continuation.yield("ANSWER\nHola")
+                continuation.onTermination = { termination in
+                    if case .cancelled = termination { cancelled.fulfill() }
+                }
+            }
+        }
+        let consumer = Task {
+            for try await event in replies where event == .text("Hola") { answered.fulfill() }
+        }
+        await fulfillment(of: [answered], timeout: 2)
+        consumer.cancel()
+        await fulfillment(of: [cancelled], timeout: 2)
+    }
+
     // MARK: - Helpers
 
-    /// Feeds the chunks, then merges consecutive text events: how text is split across events
-    /// is not part of the contract, the order and the single leading mode are.
+    /// Feeds the chunks, then merges consecutive text events.
     private func parse(_ chunks: [String], site: SelectionSite = .editable) -> [SelectionReply.Event] {
         var parser = SelectionReply.Parser(site: site)
-        let events = chunks.flatMap { parser.feed($0) } + parser.finish()
-        return events.reduce(into: []) { merged, event in
+        return merged(chunks.flatMap { parser.feed($0) } + parser.finish())
+    }
+
+    private func collect(_ replies: AsyncThrowingStream<SelectionReply.Event, Error>) async throws -> [SelectionReply.Event] {
+        var events: [SelectionReply.Event] = []
+        for try await event in replies { events.append(event) }
+        return merged(events)
+    }
+
+    /// How text is split across events is not part of the contract; their order and the
+    /// single leading mode are.
+    private func merged(_ events: [SelectionReply.Event]) -> [SelectionReply.Event] {
+        events.reduce(into: []) { merged, event in
             if case .text(let more) = event, case .text(let text)? = merged.last {
                 merged[merged.count - 1] = .text(text + more)
             } else {
                 merged.append(event)
             }
+        }
+    }
+
+    private func pipeline() -> DictationPipeline {
+        var config = Config.load()
+        config.commandProvider = .groq
+        config.commandModel = Config.defaultCleanupModel
+        return DictationPipeline(config: config)
+    }
+
+    private static func chat(_ chunks: [String], failure: Error? = nil) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            chunks.forEach { continuation.yield($0) }
+            continuation.finish(throwing: failure)
         }
     }
 }

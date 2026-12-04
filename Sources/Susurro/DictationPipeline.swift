@@ -118,6 +118,57 @@ struct DictationPipeline {
         }
     }
 
+    /// The model rewrites the selection or answers about it, and the reply streams in as it is
+    /// written. A failed or empty reply ends the stream with an error, so a replacement is only
+    /// safe to paste once the stream has finished.
+    func askAboutSelection(_ selection: String, instruction: String,
+                           site: SelectionSite) -> AsyncThrowingStream<SelectionReply.Event, Error> {
+        let client = GroqClient(config: config)
+        let provider = config.commandProvider
+        let system = PromptBuilder.selectionSystemPrompt(config: config, site: site)
+        let user = PromptBuilder.commandUserMessage(instruction: instruction, selection: selection)
+        return selectionReply(site: site) { model in
+            client.streamChat(provider: provider, system: system, user: user, model: model)
+        }
+    }
+
+    /// `askAboutSelection` reading the reply from `chat`, which streams it for a model.
+    func selectionReply(site: SelectionSite,
+                        chat: @escaping @Sendable (String) -> AsyncThrowingStream<String, Error>)
+        -> AsyncThrowingStream<SelectionReply.Event, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    // The fallback model only stands in before the first chunk: once text is on
+                    // screen, a retry would append a second reply to it.
+                    var (chunk, rest) = try await withFallback(provider: config.commandProvider,
+                                                               model: config.commandModel) { model in
+                        var reply = chat(model).makeAsyncIterator()
+                        return (try await reply.next(), reply)
+                    }
+                    var parser = SelectionReply.Parser(site: site)
+                    var hasText = false
+                    func send(_ events: [SelectionReply.Event]) {
+                        for event in events {
+                            if case .text(let text) = event, !text.allSatisfy(\.isWhitespace) { hasText = true }
+                            continuation.yield(event)
+                        }
+                    }
+                    while let text = chunk {
+                        send(parser.feed(text))
+                        chunk = try await rest.next()
+                    }
+                    send(parser.finish())
+                    guard hasText else { throw EmptyRefinement() }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     private func insertSavedItem(asked instruction: String, into field: FieldKind, from vault: KeychainVault,
                                  client: GroqClient) async -> DictationOutcome {
         let catalog: DataCatalog
@@ -184,8 +235,8 @@ struct DictationPipeline {
 
     /// Groq rate-limits per model, so when the configured Groq model runs out of daily tokens
     /// (HTTP 429) the request still lands via the fallback model's own budget.
-    private func withFallback(provider: LLMProvider, model: String,
-                              _ call: (String) async throws -> String) async throws -> String {
+    private func withFallback<Reply>(provider: LLMProvider, model: String,
+                                     _ call: (String) async throws -> Reply) async throws -> Reply {
         do {
             return try await call(model)
         } catch GroqClient.ClientError.http(.groq, 429, _)
