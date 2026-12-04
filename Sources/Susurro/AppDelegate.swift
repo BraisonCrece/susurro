@@ -404,7 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .savedItemOnClipboard:
             showOnboarding()
         case .noSavedData:
-            openSettings()
+            showSettings(on: .myData)
         }
     }
 
@@ -481,13 +481,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Config actions
 
     @objc private func openSettings() {
-        settings.show(config: config) { [weak self] updated in
+        showSettings(on: .general)
+    }
+
+    private func showSettings(on tab: SettingsView.Tab) {
+        let keychain = KeychainVault()
+        let vault: Vault?
+        do {
+            vault = try keychain.load()
+        } catch {
+            NSLog("[Susurro] could not read Mis datos from the Keychain: \(error.localizedDescription)")
+            vault = nil
+        }
+        settings.show(config: config, vault: vault, tab: tab) { [weak self] updated, changedVault in
             guard let self else { return }
             do {
                 try updated.save()
                 self.config = updated
             } catch {
                 NSLog("[Susurro] failed to save config: \(error)")
+            }
+            guard let changedVault else { return }
+            do {
+                try keychain.save(changedVault)
+            } catch {
+                NSLog("[Susurro] failed to save Mis datos: \(error.localizedDescription)")
+                self.showLastError("No se pudo guardar Mis datos en el Llavero")
             }
         }
     }

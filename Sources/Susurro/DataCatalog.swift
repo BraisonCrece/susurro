@@ -76,7 +76,7 @@ struct DataCatalog {
 
     /// The mailing format of the address's own country (Contacts knows them all). A
     /// province spelled like its city is left out: «15003 A Coruña A Coruña».
-    private static func lines(of address: Address, in locale: Locale) -> [String] {
+    static func lines(of address: Address, in locale: Locale) -> [String] {
         let postal = CNMutablePostalAddress()
         let street = [address.street, address.number].joinedNonBlank(by: " ")
         postal.street = [street, address.extra.trimmed].joinedNonBlank(by: ", ")

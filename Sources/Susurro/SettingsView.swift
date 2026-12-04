@@ -3,13 +3,19 @@ import KeyboardShortcuts
 import SwiftUI
 
 struct SettingsView: View {
-    enum Tab: Hashable { case general, dictionary, advanced }
+    enum Tab: Hashable { case general, myData, snippets, dictionary, advanced }
 
     private let initial: Config
-    private let onSave: (Config) -> Void
+    private let initialVault: Vault?
+    /// The vault comes back only when it changed, so an untouched form never rewrites the
+    /// Keychain item.
+    private let onSave: (Config, Vault?) -> Void
     private let onCancel: () -> Void
 
     @State private var tab: Tab
+    /// nil when the Keychain could not be read: the tabs say so instead of offering an empty
+    /// form whose save would wipe the user's data.
+    @State private var vaultDraft: VaultDraft?
     @State private var groqApiKey: String
     @State private var openRouterApiKey: String
     @State private var languages: [String]
@@ -28,13 +34,16 @@ struct SettingsView: View {
     @State private var selectedTerm: String?
 
     init(initial: Config,
+         vault: Vault?,
          initialTab: Tab = .general,
-         onSave: @escaping (Config) -> Void,
+         onSave: @escaping (Config, Vault?) -> Void,
          onCancel: @escaping () -> Void) {
         self.initial = initial
+        self.initialVault = vault
         self.onSave = onSave
         self.onCancel = onCancel
         _tab = State(initialValue: initialTab)
+        _vaultDraft = State(initialValue: vault.map { VaultDraft($0) })
         _groqApiKey = State(initialValue: initial.hasKey ? initial.groqApiKey : "")
         _openRouterApiKey = State(initialValue: initial.openRouterApiKey)
         _languages = State(initialValue: initial.languages)
@@ -57,6 +66,12 @@ struct SettingsView: View {
                 generalTab
                     .tabItem { Label("General", systemImage: "gearshape") }
                     .tag(Tab.general)
+                vaultTab { MyDataSettings(draft: $0) }
+                    .tabItem { Label("Mis datos", systemImage: "person.text.rectangle") }
+                    .tag(Tab.myData)
+                vaultTab { SnippetsSettings(snippets: $0.snippets) }
+                    .tabItem { Label("Fragmentos", systemImage: "text.quote") }
+                    .tag(Tab.snippets)
                 dictionaryTab
                     .tabItem { Label("Diccionario", systemImage: "character.book.closed") }
                     .tag(Tab.dictionary)
@@ -170,6 +185,15 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private func vaultTab<Content: View>(@ViewBuilder _ content: (Binding<VaultDraft>) -> Content) -> some View {
+        if let draft = Binding($vaultDraft) {
+            content(draft)
+        } else {
+            UnreadableVaultView()
+        }
     }
 
     private var dictionaryTab: some View {
@@ -330,7 +354,8 @@ struct SettingsView: View {
         config.paragraphsInLongDictations = paragraphsInLongDictations
         config.maxCommandSelectionCharacters = parsedMaxCommandSelection
         config.dictionary = dictionary
-        onSave(config)
+        let vault = vaultDraft?.vault
+        onSave(config, vault == initialVault ? nil : vault)
     }
 
     private var parsedMaxCommandSelection: Int? {
@@ -345,7 +370,8 @@ struct SettingsView: View {
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
 
-    func show(config: Config, onSave: @escaping (Config) -> Void) {
+    func show(config: Config, vault: Vault?, tab: SettingsView.Tab = .general,
+              onSave: @escaping (Config, Vault?) -> Void) {
         if let window {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -354,7 +380,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
         let view = SettingsView(
             initial: config,
-            onSave: { [weak self] updated in onSave(updated); self?.window?.close() },
+            vault: vault,
+            initialTab: tab,
+            onSave: { [weak self] updated, vault in onSave(updated, vault); self?.window?.close() },
             onCancel: { [weak self] in self?.window?.close() }
         )
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
