@@ -2,6 +2,28 @@ import XCTest
 @testable import Susurro
 
 final class SelectionReplyTests: XCTestCase {
+    // MARK: - Where the selection lives
+
+    func testOnlyATextFieldWhoseValueCanChangeIsEditable() {
+        XCTAssertEqual(SelectionSite(role: "AXTextArea", subrole: nil, valueIsSettable: true), .editable)
+        XCTAssertEqual(SelectionSite(role: "AXTextField", subrole: nil, valueIsSettable: true), .editable)
+        XCTAssertEqual(SelectionSite(role: "AXComboBox", subrole: nil, valueIsSettable: true), .editable)
+        XCTAssertEqual(SelectionSite(role: "AXTextField", subrole: "AXSearchField", valueIsSettable: true), .editable)
+        XCTAssertEqual(SelectionSite(role: "AXGroup", subrole: nil, valueIsSettable: false), .readOnly)
+        XCTAssertEqual(SelectionSite(role: "AXGroup", subrole: nil, valueIsSettable: true), .readOnly)
+        XCTAssertEqual(SelectionSite(role: "AXTextArea", subrole: nil, valueIsSettable: false), .readOnly)
+        XCTAssertEqual(SelectionSite(role: "AXStaticText", subrole: nil, valueIsSettable: false), .readOnly)
+        XCTAssertEqual(SelectionSite(role: nil, subrole: nil, valueIsSettable: false), .readOnly)
+    }
+
+    func testASelectionReadWithoutKnowingWhereItLivesIsReadOnly() {
+        XCTAssertEqual(CommandSelection(text: "Hola", format: .plainText).site, .readOnly)
+        XCTAssertEqual(SelectionResult.selected(CommandSelection(text: "Hola", format: .html)).placed(at: .editable),
+                       .selected(CommandSelection(text: "Hola", format: .html, site: .editable)))
+        XCTAssertEqual(SelectionResult.none.placed(at: .editable), SelectionResult.none)
+        XCTAssertEqual(SelectionResult.tooLong(limit: 5).placed(at: .editable), .tooLong(limit: 5))
+    }
+
     // MARK: - Mode marker
 
     func testMarkerSetsTheModeAndOnlyItsLineBreakIsDropped() {

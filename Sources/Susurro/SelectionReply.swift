@@ -4,6 +4,13 @@ import Foundation
 enum SelectionSite: Equatable {
     case editable
     case readOnly
+
+    /// Editable only when the focused element is a text field whose value Accessibility can
+    /// change. A message selected in Slack has focus on an AXGroup with no settable value,
+    /// while Slack's composer is a settable AXTextArea.
+    init(role: String?, subrole: String?, valueIsSettable: Bool) {
+        self = FieldKind(role: role, subrole: subrole) != .unknown && valueIsSettable ? .editable : .readOnly
+    }
 }
 
 /// Command Mode over a selection: the model either rewrites it in place or answers about it,

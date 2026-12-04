@@ -11,6 +11,8 @@ struct CommandSelection: Equatable {
 
     let text: String
     let format: Format
+    /// Unknown places are read-only: a guess must never paste over text.
+    var site = SelectionSite.readOnly
 }
 
 enum SelectionResult: Equatable {
@@ -18,6 +20,12 @@ enum SelectionResult: Equatable {
     case none
     case forbidden
     case tooLong(limit: Int)
+
+    func placed(at site: SelectionSite) -> SelectionResult {
+        guard case .selected(var selection) = self else { return self }
+        selection.site = site
+        return .selected(selection)
+    }
 }
 
 enum SelectionReader {
@@ -39,6 +47,7 @@ enum SelectionReader {
         guard let focused = focusedElement() else { return .none }
         if isSecureField(focused) { return .forbidden }
         return validate(selectedText(in: focused), format: .plainText, maxCharacters: maxCharacters)
+            .placed(at: site(of: focused))
     }
 
     static func isFocusedSecureField() -> Bool {
@@ -50,10 +59,13 @@ enum SelectionReader {
     static func readViaClipboard(maxCharacters: Int?, timeout: TimeInterval = 0.2) async -> SelectionResult {
         if isFocusedSecureField() { return .forbidden }
         guard AXIsProcessTrusted() else { return .none }
+        // Read before the ⌘C, from the element that holds the selection.
+        let site = focusedElement().map(site(of:)) ?? .readOnly
         return await captureViaClipboard(on: .general, maxCharacters: maxCharacters,
                                          timeout: timeout,
                                          modifiersHeld: { physicalModifiersHeld },
                                          triggerCopy: postCopy)
+            .placed(at: site)
     }
 
     @MainActor
@@ -113,18 +125,25 @@ enum SelectionReader {
     }
 
     private static func isSecureField(_ element: AXUIElement) -> Bool {
+        string(kAXSubroleAttribute, of: element) == NSAccessibility.Subrole.secureTextField.rawValue
+    }
+
+    private static func site(of element: AXUIElement) -> SelectionSite {
+        var settable = DarwinBoolean(false)
+        let valueIsSettable = AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success
+            && settable.boolValue
+        return SelectionSite(role: string(kAXRoleAttribute, of: element), subrole: string(kAXSubroleAttribute, of: element),
+                             valueIsSettable: valueIsSettable)
+    }
+
+    private static func string(_ attribute: String, of element: AXUIElement) -> String? {
         var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &ref) == .success,
-              let subrole = ref as? String
-        else { return false }
-        return subrole == NSAccessibility.Subrole.secureTextField.rawValue
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &ref) == .success else { return nil }
+        return ref as? String
     }
 
     private static func selectedText(in element: AXUIElement) -> String? {
-        var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &ref) == .success
-        else { return nil }
-        return ref as? String
+        string(kAXSelectedTextAttribute, of: element)
     }
 
     private static func postCopy() {
