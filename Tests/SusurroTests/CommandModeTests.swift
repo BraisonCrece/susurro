@@ -124,17 +124,10 @@ final class CommandModeTests: XCTestCase {
 
     // MARK: - Command prompt & output normalization
 
-    func testCommandPromptWrapsSelectionAndInstructionAndIncludesVocabulary() {
-        var config = Config.load()
-        config.dictionary = ["Susurro", "Wispr Flow"]
-
-        let system = PromptBuilder.commandSystemPrompt(config: config)
+    func testCommandMessageWrapsTheSelectionAndTheInstruction() {
         let user = PromptBuilder.commandUserMessage(instruction: "tradúcelo al inglés",
                                                     selection: "Hola mundo")
 
-        XCTAssertTrue(system.contains("<selected_text>"))
-        XCTAssertTrue(system.contains("<instruction>"))
-        XCTAssertTrue(system.contains("Susurro, Wispr Flow"))
         XCTAssertEqual(user, """
         <selected_text>
         Hola mundo

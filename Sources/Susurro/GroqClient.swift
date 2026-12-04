@@ -90,16 +90,6 @@ struct GroqClient {
         )
     }
 
-    func transform(selection: String, instruction: String, provider: LLMProvider = .groq,
-                   model: String) async throws -> String {
-        try await chat(
-            provider: provider,
-            system: PromptBuilder.commandSystemPrompt(config: config),
-            user: PromptBuilder.commandUserMessage(instruction: instruction, selection: selection),
-            model: model
-        )
-    }
-
     func pickSavedItem(instruction: String, catalog: DataCatalog, provider: LLMProvider = .groq,
                        model: String) async throws -> String {
         try await chat(
