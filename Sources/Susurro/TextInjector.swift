@@ -65,6 +65,10 @@ enum TextInjector {
 extension NSPasteboard {
     typealias Snapshot = [[PasteboardType: Data]]
 
+    /// Marks personal data as concealed (nspasteboard.org) so clipboard managers neither
+    /// record nor show it.
+    static let concealedMarker: [(PasteboardType, Data)] = [(PasteboardType("org.nspasteboard.ConcealedType"), Data())]
+
     func borrow(toPaste text: String, html: String? = nil,
                 customData: [(PasteboardType, Data)] = [],
                 through paste: () -> Void) {

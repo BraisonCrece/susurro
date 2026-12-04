@@ -29,6 +29,19 @@ final class TextInjectorTests: XCTestCase {
         XCTAssertEqual(pasteboard.string(forType: .string), "lo que ya había copiado")
     }
 
+    func testSavedDataRidesTheClipboardConcealedSoClipboardManagersSkipIt() {
+        var seenByThePaste: (concealed: Bool, transient: Bool)?
+        TextInjector.Clipboard.borrowed.carry("12345678Z", customData: NSPasteboard.concealedMarker,
+                                              on: pasteboard) {
+            let types = pasteboard.types ?? []
+            seenByThePaste = (types.contains(.init("org.nspasteboard.ConcealedType")), types.contains(transient))
+        }
+        XCTAssertEqual(seenByThePaste?.concealed, true)
+        XCTAssertEqual(seenByThePaste?.transient, true)
+        waitPastTheRestore()
+        XCTAssertEqual(pasteboard.string(forType: .string), "lo que ya había copiado")
+    }
+
     func testAHandedOverClipboardKeepsTheTextAsARegularCopyAfterThePaste() {
         var pastes = 0
         TextInjector.Clipboard.handedOver.carry("Nos vemos el jueves.", on: pasteboard) { pastes += 1 }

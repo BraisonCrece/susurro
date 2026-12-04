@@ -84,6 +84,11 @@ struct Config {
         }
     }
 
+    /// Saved data is written the way the user's first language writes it (dates, countries).
+    var dataLocale: Locale {
+        languages.first.map(Locale.init(identifier:)) ?? .current
+    }
+
     static let defaultTechnicalApps = [
         "com.apple.Terminal",
         "com.googlecode.iterm2",

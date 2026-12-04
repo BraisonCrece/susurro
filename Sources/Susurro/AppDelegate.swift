@@ -311,6 +311,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func resolveCommandSelectionAndRun(_ recording: Recording) {
         let limit = config.maxCommandSelectionCharacters
+        // Read before the ⌘C fallback, while the caret is still where a saved item would land.
+        let field = FocusContext.read(includingText: false).field
         Task { [weak self] in
             var result = await SelectionReader.readViaClipboard(maxCharacters: limit)
             if case .none = result {
@@ -329,8 +331,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.send(.speechCaptured)
                 self.runCommand(recording, selection: selection)
             case .none:
-                recording.removeFile()
-                self.send(.reject("Selecciona texto primero"))
+                // Nothing selected: the instruction may ask to insert a saved datum or snippet.
+                self.send(.speechCaptured)
+                self.runCommand(recording, selection: nil, field: field)
             case .forbidden:
                 recording.removeFile()
                 self.send(.reject("Campo protegido"))
@@ -366,10 +369,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func runCommand(_ recording: Recording, selection: CommandSelection) {
+    private func runCommand(_ recording: Recording, selection: CommandSelection?, field: FieldKind = .unknown) {
         let pipeline = DictationPipeline(config: config)
         Task {
-            let outcome = await pipeline.runCommand(recording: recording, selection: selection)
+            let outcome = await pipeline.runCommand(recording: recording, selection: selection, field: field)
             await MainActor.run { self.finish(with: outcome) }
         }
     }
@@ -396,12 +399,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .failed(let error):
             NSLog("[Susurro] pipeline failed: \(error.localizedDescription)")
             showLastError(Self.describe(error))
+        case .insertedSavedItem, .refused:
+            break
+        case .savedItemOnClipboard:
+            showOnboarding()
+        case .noSavedData:
+            openSettings()
         }
     }
 
     private static func event(after outcome: DictationOutcome) -> DictationSession.Event {
-        guard case .failed(let error) = outcome else { return .finished }
-        return .failed(describe(error))
+        switch outcome {
+        case .failed(let error): .failed(describe(error))
+        case .refused(let reason): .failed(reason)
+        case .noSavedData: .failed("Añade tus datos en Ajustes")
+        case .injected, .injectedRaw, .empty, .clipboardOnly, .insertedSavedItem, .savedItemOnClipboard: .finished
+        }
     }
 
     private func showLastError(_ description: String) {

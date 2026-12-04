@@ -14,6 +14,16 @@ enum DictationOutcome {
     case clipboardOnly(String)
     /// Transcription or command transformation failed: there is nothing to deliver.
     case failed(Error)
+    /// A saved datum or snippet landed in the focused app. Unlike dictations, it is not
+    /// kept for ⌃⇧V: recalling it would leave personal data on the regular clipboard.
+    case insertedSavedItem
+    /// A saved item was chosen but the synthetic ⌘V was impossible; it waits, concealed,
+    /// on the clipboard.
+    case savedItemOnClipboard
+    /// Command Mode with nothing selected inserted nothing, for the reason given.
+    case refused(String)
+    /// The instruction asked for saved data, but the user has saved none yet.
+    case noSavedData
 }
 
 /// Runs one recording through transcribe → refine/transform → inject. UI-free: it reports a
@@ -58,7 +68,10 @@ struct DictationPipeline {
         }
     }
 
-    func runCommand(recording: Recording, selection: CommandSelection) async -> DictationOutcome {
+    /// With a selection, the instruction transforms it. Without one, the model picks which
+    /// saved datum or snippet to insert from their names, and the value is pasted locally.
+    func runCommand(recording: Recording, selection: CommandSelection?, field: FieldKind = .unknown,
+                    vault: KeychainVault = KeychainVault()) async -> DictationOutcome {
         defer { recording.removeFile() }
         let client = GroqClient(config: config)
         let instruction: String
@@ -68,6 +81,9 @@ struct DictationPipeline {
             return .failed(error)
         }
         guard !instruction.isEmpty else { return .empty }
+        guard let selection else {
+            return await insertSavedItem(asked: instruction, into: field, from: vault, client: client)
+        }
 
         // Unlike dictation, a failed command must never overwrite the user's selected text
         // with the raw spoken instruction.
@@ -99,6 +115,36 @@ struct DictationPipeline {
         } catch {
             NSLog("[Susurro] command failed: %@", error.localizedDescription)
             return .failed(error)
+        }
+    }
+
+    private func insertSavedItem(asked instruction: String, into field: FieldKind, from vault: KeychainVault,
+                                 client: GroqClient) async -> DictationOutcome {
+        let catalog: DataCatalog
+        let reply: String
+        do {
+            catalog = DataCatalog(vault: try vault.load(), locale: config.dataLocale)
+            reply = try await withFallback(provider: config.commandProvider, model: config.commandModel) { model in
+                try await client.pickSavedItem(instruction: instruction, catalog: catalog,
+                                               provider: config.commandProvider, model: model)
+            }
+        } catch {
+            NSLog("[Susurro] saved item lookup failed: %@", error.localizedDescription)
+            return .failed(error)
+        }
+        switch InsertPrompt.decision(from: reply, catalog: catalog) {
+        case .insert(let id):
+            guard let text = catalog.item(withID: id)?.text(for: field) else { return .refused("No lo tengo guardado") }
+            return await MainActor.run {
+                switch TextInjector.inject(text, customData: NSPasteboard.concealedMarker) {
+                case .pasted: .insertedSavedItem
+                case .clipboardFallback: .savedItemOnClipboard
+                }
+            }
+        case .needsSelection:
+            return .refused("Selecciona texto primero")
+        case .none:
+            return catalog.isEmpty ? .noSavedData : .refused("No lo tengo guardado")
         }
     }
 

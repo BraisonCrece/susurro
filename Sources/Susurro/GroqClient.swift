@@ -97,6 +97,16 @@ struct GroqClient {
         )
     }
 
+    func pickSavedItem(instruction: String, catalog: DataCatalog, provider: LLMProvider = .groq,
+                       model: String) async throws -> String {
+        try await chat(
+            provider: provider,
+            system: InsertPrompt.system,
+            user: InsertPrompt.user(instruction: instruction, catalog: catalog),
+            model: model
+        )
+    }
+
     func makeChatRequest(provider: LLMProvider, model: String, system: String, user: String) throws -> URLRequest {
         var request = try makeRequest(provider: provider, path: "chat/completions", contentType: "application/json")
         request.httpBody = try JSONEncoder().encode(ChatRequest(
