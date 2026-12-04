@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The last text a dictation delivered, in memory only (nothing persists): the safety
     /// net for "pasted over it" / "the app ate the paste".
     private var lastDictation: String?
-    private var pendingCommandSelection: String?
+    private var pendingCommandSelection: CommandSelection?
 
     private func icon(for state: DictationSession.State) -> NSImage? {
         switch state {
@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Config.writeTemplateIfMissing()
+        setupMainMenu()
         setupStatusItem()
 
         recorder.onLevel = { @Sendable [pill] level in pill.update(level: level) }
@@ -99,6 +100,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - Menu bar
+
+    /// Programmatic AppKit apps have no main menu unless we install one; without an Edit
+    /// menu, standard responder shortcuts (⌘V, ⌘C, ⌘X, ⌘A, ⌘Z) are dead in TextField and
+    /// SecureField inside Settings and Onboarding.
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Cerrar ventana", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Salir de Susurro", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edición")
+        editMenu.addItem(withTitle: "Deshacer", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Rehacer", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cortar", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copiar", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Pegar", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Seleccionar todo", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        NSApp.mainMenu = mainMenu
+    }
 
     private func setupStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -204,17 +234,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func startMicrophone(for mode: SessionMode) {
         pendingCommandSelection = nil
         if mode == .command {
-            switch SelectionReader.readDirect(maxCharacters: config.maxCommandSelectionCharacters) {
-            case .selected(let text):
-                pendingCommandSelection = text
-            case .none:
-                break
-            case .forbidden:
+            if SelectionReader.isFocusedSecureField() {
                 send(.reject("Campo protegido"))
                 return
-            case .tooLong:
-                send(.reject("Selección demasiado larga"))
-                return
+            }
+            // Technical apps (editors, terminals) and single-line fields are always plain text,
+            // so reading directly via Accessibility avoids touching the clipboard. Rich-text
+            // apps (Slack, Notion, Mail, browsers…) defer to the clipboard path so HTML
+            // structure (lists, bold, inline code, links) survives the round-trip.
+            let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            let preferDirect = (frontBundle.map(config.technicalApps.contains) ?? false)
+                || FocusContext.read(includingText: false).field == .singleLine
+            if preferDirect {
+                switch SelectionReader.readDirect(maxCharacters: config.maxCommandSelectionCharacters) {
+                case .selected(let selection):
+                    pendingCommandSelection = selection
+                case .none:
+                    break
+                case .forbidden:
+                    send(.reject("Campo protegido"))
+                    return
+                case .tooLong:
+                    send(.reject("Selección demasiado larga"))
+                    return
+                }
             }
         }
         do {
@@ -269,7 +312,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func resolveCommandSelectionAndRun(_ recording: Recording) {
         let limit = config.maxCommandSelectionCharacters
         Task { [weak self] in
-            let result = await SelectionReader.readViaClipboard(maxCharacters: limit)
+            var result = await SelectionReader.readViaClipboard(maxCharacters: limit)
+            if case .none = result {
+                result = SelectionReader.readDirect(maxCharacters: limit)
+            }
             guard let self else {
                 recording.removeFile()
                 return
@@ -320,7 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func runCommand(_ recording: Recording, selection: String) {
+    private func runCommand(_ recording: Recording, selection: CommandSelection) {
         let pipeline = DictationPipeline(config: config)
         Task {
             let outcome = await pipeline.runCommand(recording: recording, selection: selection)
@@ -367,16 +413,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The one line of truth a user can act on, in the app's language.
     private static func describe(_ error: Error) -> String {
         switch error {
-        case GroqClient.ClientError.http(401, _):
-            return "La API key de Groq no es válida"
-        case let GroqClient.ClientError.http(429, body):
+        case let GroqClient.ClientError.missingApiKey(provider):
+            return "Falta la API key de \(provider.displayName)"
+        case let GroqClient.ClientError.http(provider, 401, _):
+            return "La API key de \(provider.displayName) no es válida"
+        case let GroqClient.ClientError.http(provider, 402, _):
+            return "Sin saldo en \(provider.displayName)"
+        case let GroqClient.ClientError.http(provider, 429, body):
             return body.contains("per day") || body.contains("TPD")
-                ? "Cuota diaria de Groq agotada, se recupera sola en unas horas"
-                : "Groq saturado, prueba de nuevo en unos segundos"
-        case let GroqClient.ClientError.http(code, _):
-            return "Groq devolvió HTTP \(code)"
+                ? "Cuota diaria de \(provider.displayName) agotada, se recupera sola en unas horas"
+                : "\(provider.displayName) saturado, prueba de nuevo en unos segundos"
+        case let GroqClient.ClientError.http(provider, code, _):
+            return "\(provider.displayName) devolvió HTTP \(code)"
         case is URLError:
-            return "Sin conexión con Groq"
+            return "Sin conexión con el servidor"
         default:
             return error.localizedDescription
         }

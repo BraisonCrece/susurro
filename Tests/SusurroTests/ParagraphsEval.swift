@@ -144,7 +144,7 @@ struct EvalRefiner {
                                             context: sample.context, technical: false, layout: layout,
                                             detectedLanguage: sample.language)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-        } catch GroqClient.ClientError.http(429, let body) where retriesLeft > 0 && !RateLimit.isDaily(body) {
+        } catch GroqClient.ClientError.http(_, 429, let body) where retriesLeft > 0 && !RateLimit.isDaily(body) {
             try await Task.sleep(for: RateLimit.suggestedWait(in: body))
             return try await refine(sample, layout: layout, retriesLeft: retriesLeft - 1)
         }

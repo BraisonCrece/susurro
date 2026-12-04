@@ -43,9 +43,9 @@ struct DictationPipeline {
         // WILL land. If the refiner errors out or eats the transcript, the raw transcript
         // is delivered as-is — the words are the user's, the polish is optional.
         do {
-            let clean = try await withFallback { model in
-                try await client.cleanup(transcript: raw, model: model, context: context,
-                                         technical: technical, layout: layout,
+            let clean = try await withFallback(provider: config.cleanupProvider, model: config.cleanupModel) { model in
+                try await client.cleanup(transcript: raw, provider: config.cleanupProvider, model: model,
+                                         context: context, technical: technical, layout: layout,
                                          detectedLanguage: detectedLanguage)
             }
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -58,7 +58,7 @@ struct DictationPipeline {
         }
     }
 
-    func runCommand(recording: Recording, selection: String) async -> DictationOutcome {
+    func runCommand(recording: Recording, selection: CommandSelection) async -> DictationOutcome {
         defer { recording.removeFile() }
         let client = GroqClient(config: config)
         let instruction: String
@@ -72,11 +72,30 @@ struct DictationPipeline {
         // Unlike dictation, a failed command must never overwrite the user's selected text
         // with the raw spoken instruction.
         do {
-            let reply = try await withFallback { model in
-                try await client.transform(selection: selection, instruction: instruction, model: model)
+            let reply = try await withFallback(provider: config.commandProvider, model: config.commandModel) { model in
+                try await client.transform(selection: selection.text, instruction: instruction,
+                                           provider: config.commandProvider, model: model)
             }
             guard let transformed = Self.normalizeCommandOutput(reply) else { throw EmptyRefinement() }
-            return await deliver(transformed, after: nil, refinerFailure: nil)
+            let html: String?
+            let customData: [(NSPasteboard.PasteboardType, Data)]
+            switch selection.format {
+            case .plainText:
+                html = nil
+                customData = []
+            case .html:
+                html = RichTextBridge.markdownToHTML(transformed)
+                customData = []
+            case .slackQuill:
+                let delta = RichTextBridge.markdownToQuillDelta(transformed)
+                let pickle = RichTextBridge.encodeWebCustomData([
+                    ("public.utf8-plain-text", transformed),
+                    (RichTextBridge.slackTextyKey, delta),
+                ])
+                html = nil
+                customData = [(RichTextBridge.webCustomDataType, pickle)]
+            }
+            return await deliver(transformed, html: html, customData: customData, after: nil, refinerFailure: nil)
         } catch {
             NSLog("[Susurro] command failed: %@", error.localizedDescription)
             return .failed(error)
@@ -100,11 +119,13 @@ struct DictationPipeline {
               screened.droppedSilentSegments, screened.droppedPhantomSegments)
     }
 
-    private func deliver(_ text: String, after context: String?,
+    private func deliver(_ text: String, html: String? = nil,
+                         customData: [(NSPasteboard.PasteboardType, Data)] = [],
+                         after context: String?,
                          refinerFailure: Error?) async -> DictationOutcome {
         let text = Self.applyingLeadingSpace(to: text, after: context)
         return await MainActor.run {
-            switch TextInjector.inject(text) {
+            switch TextInjector.inject(text, html: html, customData: customData) {
             case .pasted:
                 return refinerFailure.map { .injectedRaw(text, $0) } ?? .injected(text)
             case .clipboardFallback:
@@ -113,24 +134,31 @@ struct DictationPipeline {
         }
     }
 
-    /// Groq rate-limits per model, so when the configured model runs out of daily tokens
+    /// Groq rate-limits per model, so when the configured Groq model runs out of daily tokens
     /// (HTTP 429) the request still lands via the fallback model's own budget.
-    private func withFallback(_ call: (String) async throws -> String) async throws -> String {
+    private func withFallback(provider: LLMProvider, model: String,
+                              _ call: (String) async throws -> String) async throws -> String {
         do {
-            return try await call(config.cleanupModel)
-        } catch GroqClient.ClientError.http(429, _)
-            where config.cleanupModel != Config.fallbackCleanupModel {
+            return try await call(model)
+        } catch GroqClient.ClientError.http(.groq, 429, _)
+            where provider == .groq && model != Config.fallbackCleanupModel {
             NSLog("[Susurro] %@ rate-limited, retrying with %@",
-                  config.cleanupModel, Config.fallbackCleanupModel)
+                  model, Config.fallbackCleanupModel)
             return try await call(Config.fallbackCleanupModel)
         }
     }
 
-    /// Strips outer blank lines that models sometimes wrap around a reply while preserving
-    /// intentional leading indentation (for example when transforming a code snippet).
+    /// Strips outer blank lines (and accidental `<selected_text>` wrapper tags some models
+    /// echo) while preserving intentional leading indentation (code snippets, nested lists).
     static func normalizeCommandOutput(_ raw: String) -> String? {
-        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return raw.trimmingCharacters(in: .newlines)
+        var text = raw.trimmingCharacters(in: .newlines)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("<selected_text>") && trimmed.hasSuffix("</selected_text>") {
+            text = String(trimmed.dropFirst("<selected_text>".count).dropLast("</selected_text>".count))
+                .trimmingCharacters(in: .newlines)
+        }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return text
     }
 
     /// A leading space is added only when the character before the caret could actually be

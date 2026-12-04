@@ -15,13 +15,17 @@ final class CommandModeTests: XCTestCase {
 
     func testSelectionValidationAllowsAnyLengthWhenUnlimitedOrZero() {
         let long = String(repeating: "a", count: 50_000)
-        XCTAssertEqual(SelectionReader.validate(long, maxCharacters: nil), .selected(long))
-        XCTAssertEqual(SelectionReader.validate(long, maxCharacters: 0), .selected(long))
-        XCTAssertEqual(SelectionReader.validate(long, maxCharacters: -10), .selected(long))
+        XCTAssertEqual(SelectionReader.validate(long, maxCharacters: nil),
+                       .selected(CommandSelection(text: long, format: .plainText)))
+        XCTAssertEqual(SelectionReader.validate(long, maxCharacters: 0),
+                       .selected(CommandSelection(text: long, format: .plainText)))
+        XCTAssertEqual(SelectionReader.validate(long, maxCharacters: -10),
+                       .selected(CommandSelection(text: long, format: .plainText)))
     }
 
     func testSelectionValidationEnforcesConfiguredCharacterLimit() {
-        XCTAssertEqual(SelectionReader.validate("12345", maxCharacters: 5), .selected("12345"))
+        XCTAssertEqual(SelectionReader.validate("12345", maxCharacters: 5),
+                       .selected(CommandSelection(text: "12345", format: .plainText)))
         XCTAssertEqual(SelectionReader.validate("123456", maxCharacters: 5), .tooLong(limit: 5))
     }
 
@@ -44,7 +48,7 @@ final class CommandModeTests: XCTestCase {
             pasteboard.setString("texto seleccionado", forType: .string)
         }
 
-        XCTAssertEqual(result, .selected("texto seleccionado"))
+        XCTAssertEqual(result, .selected(CommandSelection(text: "texto seleccionado", format: .plainText)))
         XCTAssertEqual(pasteboard.string(forType: .string), "original clipboard")
     }
 
@@ -114,7 +118,7 @@ final class CommandModeTests: XCTestCase {
 
         XCTAssertFalse(copiedWithModifiersDown)
         XCTAssertGreaterThanOrEqual(checks, 3)
-        XCTAssertEqual(result, .selected("copiado limpio"))
+        XCTAssertEqual(result, .selected(CommandSelection(text: "copiado limpio", format: .plainText)))
         XCTAssertEqual(pasteboard.string(forType: .string), "original clipboard")
     }
 
@@ -176,6 +180,104 @@ final class CommandModeTests: XCTestCase {
         config.maxCommandSelectionCharacters = 0
         try config.save()
         XCTAssertNil(Config.load().maxCommandSelectionCharacters)
+    }
+
+    func testProviderAndModelSettingsDefaultToGroqAndPersistOpenRouterIndependently() throws {
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("susurro-provider-config-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+
+        let previousHome = getenv("HOME").map { String(cString: $0) }
+        let previousOpenRouterKey = getenv("OPENROUTER_API_KEY").map { String(cString: $0) }
+        setenv("HOME", scratch.path, 1)
+        unsetenv("OPENROUTER_API_KEY")
+        defer {
+            if let previousHome { setenv("HOME", previousHome, 1) } else { unsetenv("HOME") }
+            if let previousOpenRouterKey { setenv("OPENROUTER_API_KEY", previousOpenRouterKey, 1) } else { unsetenv("OPENROUTER_API_KEY") }
+        }
+
+        var config = Config.load()
+        XCTAssertEqual(config.cleanupProvider, .groq)
+        XCTAssertEqual(config.cleanupModel, Config.defaultCleanupModel)
+        XCTAssertEqual(config.commandProvider, .groq)
+        XCTAssertEqual(config.commandModel, Config.defaultCleanupModel)
+        XCTAssertEqual(config.openRouterApiKey, "")
+        XCTAssertFalse(config.hasOpenRouterKey)
+
+        try config.save()
+        let rawDefault = try String(contentsOf: Config.configURL, encoding: .utf8)
+        XCTAssertFalse(rawDefault.contains("openRouterApiKey"))
+        XCTAssertFalse(rawDefault.contains("cleanupProvider"))
+        XCTAssertFalse(rawDefault.contains("commandProvider"))
+        XCTAssertFalse(rawDefault.contains("commandModel"))
+
+        // Configure OpenRouter only for Command Mode with its default model.
+        config.openRouterApiKey = "sk-or-v1-test-key"
+        config.commandProvider = .openRouter
+        config.commandModel = LLMProvider.openRouter.defaultCommandModel
+        try config.save()
+
+        let reloadedDefaultOR = Config.load()
+        XCTAssertEqual(reloadedDefaultOR.openRouterApiKey, "sk-or-v1-test-key")
+        XCTAssertTrue(reloadedDefaultOR.hasOpenRouterKey)
+        XCTAssertEqual(reloadedDefaultOR.cleanupProvider, .groq)
+        XCTAssertEqual(reloadedDefaultOR.cleanupModel, Config.defaultCleanupModel)
+        XCTAssertEqual(reloadedDefaultOR.commandProvider, .openRouter)
+        XCTAssertEqual(reloadedDefaultOR.commandModel, Config.defaultOpenRouterModel)
+
+        // Configure independent custom OpenRouter models for both cleanup and command mode.
+        config.cleanupProvider = .openRouter
+        config.cleanupModel = "deepseek/deepseek-v4.1-flash-1017"
+        config.commandModel = "openai/gpt-6-luna"
+        try config.save()
+
+        let reloadedCustom = Config.load()
+        XCTAssertEqual(reloadedCustom.cleanupProvider, .openRouter)
+        XCTAssertEqual(reloadedCustom.cleanupModel, "deepseek/deepseek-v4.1-flash-1017")
+        XCTAssertEqual(reloadedCustom.commandProvider, .openRouter)
+        XCTAssertEqual(reloadedCustom.commandModel, "openai/gpt-6-luna")
+    }
+
+    func testChatRequestRoutesToGroqOrOpenRouterAndChecksApiKey() throws {
+        var config = Config.load()
+        config.groqApiKey = "gsk_test_key"
+        config.openRouterApiKey = ""
+
+        let clientWithoutOR = GroqClient(config: config)
+        let groqRequest = try clientWithoutOR.makeChatRequest(
+            provider: .groq,
+            model: "openai/gpt-oss-120b",
+            system: "sys",
+            user: "usr"
+        )
+        XCTAssertEqual(groqRequest.url?.absoluteString, "https://api.groq.com/openai/v1/chat/completions")
+        XCTAssertEqual(groqRequest.value(forHTTPHeaderField: "Authorization"), "Bearer gsk_test_key")
+        XCTAssertNil(groqRequest.value(forHTTPHeaderField: "X-Title"))
+
+        XCTAssertThrowsError(try clientWithoutOR.makeChatRequest(
+            provider: .openRouter,
+            model: "anthropic/claude-haiku-5.5",
+            system: "sys",
+            user: "usr"
+        )) { error in
+            XCTAssertEqual(error as? GroqClient.ClientError, .missingApiKey(.openRouter))
+        }
+
+        config.openRouterApiKey = "sk-or-v1-secret"
+        let clientWithOR = GroqClient(config: config)
+        let openRouterRequest = try clientWithOR.makeChatRequest(
+            provider: .openRouter,
+            model: "anthropic/claude-haiku-5.5",
+            system: "sys",
+            user: "usr"
+        )
+        XCTAssertEqual(openRouterRequest.url?.absoluteString, "https://openrouter.ai/api/v1/chat/completions")
+        XCTAssertEqual(openRouterRequest.value(forHTTPHeaderField: "Authorization"), "Bearer sk-or-v1-secret")
+        XCTAssertEqual(openRouterRequest.value(forHTTPHeaderField: "X-Title"), "Susurro")
+
+        let body = try XCTUnwrap(openRouterRequest.httpBody)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(json["model"] as? String, "anthropic/claude-haiku-5.5")
     }
 
     // MARK: - Gesture & Session in command mode

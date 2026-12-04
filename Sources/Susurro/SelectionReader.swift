@@ -2,8 +2,19 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 
+struct CommandSelection: Equatable {
+    enum Format: Equatable {
+        case plainText
+        case html
+        case slackQuill
+    }
+
+    let text: String
+    let format: Format
+}
+
 enum SelectionResult: Equatable {
-    case selected(String)
+    case selected(CommandSelection)
     case none
     case forbidden
     case tooLong(limit: Int)
@@ -12,20 +23,22 @@ enum SelectionResult: Equatable {
 enum SelectionReader {
     private static let modifierMask: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
 
-    static func validate(_ text: String?, maxCharacters: Int?) -> SelectionResult {
+    static func validate(_ text: String?,
+                         format: CommandSelection.Format = .plainText,
+                         maxCharacters: Int?) -> SelectionResult {
         guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .none
         }
         if let limit = maxCharacters, limit > 0, text.count > limit {
             return .tooLong(limit: limit)
         }
-        return .selected(text)
+        return .selected(CommandSelection(text: text, format: format))
     }
 
     static func readDirect(maxCharacters: Int?) -> SelectionResult {
         guard let focused = focusedElement() else { return .none }
         if isSecureField(focused) { return .forbidden }
-        return validate(selectedText(in: focused), maxCharacters: maxCharacters)
+        return validate(selectedText(in: focused), format: .plainText, maxCharacters: maxCharacters)
     }
 
     static func isFocusedSecureField() -> Bool {
@@ -66,12 +79,23 @@ enum SelectionReader {
         }
 
         guard pasteboard.changeCount != before else { return .none }
-        let copied = pasteboard.string(forType: .string)
+        let plain = pasteboard.string(forType: .string)
+        let html = pasteboard.string(forType: .html)
+        let customData = pasteboard.data(forType: RichTextBridge.webCustomDataType)
         let afterCopy = pasteboard.changeCount
         if pasteboard.changeCount == afterCopy {
             pasteboard.restore(saved)
         }
-        return validate(copied, maxCharacters: maxCharacters)
+        if let customData,
+           let entries = RichTextBridge.decodeWebCustomData(customData),
+           let texty = entries[RichTextBridge.slackTextyKey],
+           let markdown = RichTextBridge.quillDeltaToMarkdown(texty) {
+            return validate(markdown, format: .slackQuill, maxCharacters: maxCharacters)
+        }
+        if let html, let markdown = RichTextBridge.htmlToMarkdown(html) {
+            return validate(markdown, format: .html, maxCharacters: maxCharacters)
+        }
+        return validate(plain, format: .plainText, maxCharacters: maxCharacters)
     }
 
     private static var physicalModifiersHeld: Bool {

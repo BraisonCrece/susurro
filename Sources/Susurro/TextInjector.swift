@@ -17,29 +17,33 @@ enum TextInjector {
         case borrowed
         case handedOver
 
-        func carry(_ text: String, on pasteboard: NSPasteboard, through paste: () -> Void) {
+        func carry(_ text: String, html: String? = nil,
+                   customData: [(NSPasteboard.PasteboardType, Data)] = [],
+                   on pasteboard: NSPasteboard, through paste: () -> Void) {
             switch self {
             case .borrowed:
-                pasteboard.borrow(toPaste: text, through: paste)
+                pasteboard.borrow(toPaste: text, html: html, customData: customData, through: paste)
             case .handedOver:
-                pasteboard.handOver(text)
+                pasteboard.handOver(text, html: html, customData: customData)
                 paste()
             }
         }
     }
 
-    static func inject(_ text: String, clipboard: Clipboard = .borrowed) -> InjectionResult {
+    static func inject(_ text: String, html: String? = nil,
+                       customData: [(NSPasteboard.PasteboardType, Data)] = [],
+                       clipboard: Clipboard = .borrowed) -> InjectionResult {
         guard !text.isEmpty else { return .pasted }
         let pasteboard = NSPasteboard.general
 
         guard AXIsProcessTrusted() else {
             // A deliberate hand-off for a manual ⌘V — a regular (non-transient) write,
             // so clipboard managers may legitimately keep it.
-            pasteboard.handOver(text)
+            pasteboard.handOver(text, html: html, customData: customData)
             return .clipboardFallback
         }
 
-        clipboard.carry(text, on: pasteboard, through: paste)
+        clipboard.carry(text, html: html, customData: customData, on: pasteboard, through: paste)
         return .pasted
     }
 
@@ -61,9 +65,11 @@ enum TextInjector {
 extension NSPasteboard {
     typealias Snapshot = [[PasteboardType: Data]]
 
-    func borrow(toPaste text: String, through paste: () -> Void) {
+    func borrow(toPaste text: String, html: String? = nil,
+                customData: [(PasteboardType, Data)] = [],
+                through paste: () -> Void) {
         let saved = snapshot
-        holdTransient(text)
+        holdTransient(text, html: html, customData: customData)
         let ourChange = changeCount
         paste()
 
@@ -76,16 +82,22 @@ extension NSPasteboard {
         }
     }
 
-    func handOver(_ text: String) {
+    func handOver(_ text: String, html: String? = nil, customData: [(PasteboardType, Data)] = []) {
+        let item = NSPasteboardItem()
+        for (type, data) in customData { item.setData(data, forType: type) }
+        if let html { item.setString(html, forType: .html) }
+        item.setString(text, forType: .string)
         clearContents()
-        setString(text, forType: .string)
+        writeObjects([item])
     }
 
     /// The dictation passes through the clipboard only to ride the synthetic ⌘V; the
     /// transient marker (the de-facto standard from nspasteboard.org) tells clipboard
     /// managers not to record it in their history.
-    func holdTransient(_ text: String) {
+    func holdTransient(_ text: String, html: String? = nil, customData: [(PasteboardType, Data)] = []) {
         let item = NSPasteboardItem()
+        for (type, data) in customData { item.setData(data, forType: type) }
+        if let html { item.setString(html, forType: .html) }
         item.setString(text, forType: .string)
         item.setData(Data(), forType: PasteboardType("org.nspasteboard.TransientType"))
         clearContents()

@@ -10,10 +10,14 @@ struct SettingsView: View {
     private let onCancel: () -> Void
 
     @State private var tab: Tab
-    @State private var apiKey: String
+    @State private var groqApiKey: String
+    @State private var openRouterApiKey: String
     @State private var languages: [String]
     @State private var transcriptionModel: String
+    @State private var cleanupProvider: LLMProvider
     @State private var cleanupModel: String
+    @State private var commandProvider: LLMProvider
+    @State private var commandModel: String
     @State private var useCursorContext: Bool
     @State private var paragraphsInLongDictations: Bool
     @State private var dictionary: [String]
@@ -31,10 +35,14 @@ struct SettingsView: View {
         self.onSave = onSave
         self.onCancel = onCancel
         _tab = State(initialValue: initialTab)
-        _apiKey = State(initialValue: initial.hasKey ? initial.groqApiKey : "")
+        _groqApiKey = State(initialValue: initial.hasKey ? initial.groqApiKey : "")
+        _openRouterApiKey = State(initialValue: initial.openRouterApiKey)
         _languages = State(initialValue: initial.languages)
         _transcriptionModel = State(initialValue: initial.transcriptionModel)
+        _cleanupProvider = State(initialValue: initial.cleanupProvider)
         _cleanupModel = State(initialValue: initial.cleanupModel)
+        _commandProvider = State(initialValue: initial.commandProvider)
+        _commandModel = State(initialValue: initial.commandModel)
         _useCursorContext = State(initialValue: initial.useCursorContext)
         _paragraphsInLongDictations = State(initialValue: initial.paragraphsInLongDictations)
         _dictionary = State(initialValue: initial.dictionary)
@@ -61,18 +69,22 @@ struct SettingsView: View {
             Divider()
 
             HStack {
-                Link("Conseguir una API key", destination: URL(string: "https://console.groq.com/keys")!)
-                    .font(.caption)
+                HStack(spacing: 6) {
+                    Link("API key de Groq", destination: URL(string: "https://console.groq.com/keys")!)
+                    Text("·").foregroundStyle(.secondary)
+                    Link("OpenRouter", destination: URL(string: "https://openrouter.ai/keys")!)
+                }
+                .font(.caption)
                 Spacer()
                 Button("Cancelar", action: onCancel)
                     .keyboardShortcut(.cancelAction)
                 Button("Guardar", action: save)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(trimmedKey.isEmpty)
+                    .disabled(trimmedGroqKey.isEmpty || (usesOpenRouter && trimmedOpenRouterKey.isEmpty))
             }
             .padding(14)
         }
-        .frame(width: 540, height: 560)
+        .frame(width: 540, height: 600)
     }
 
     // MARK: - Tabs
@@ -80,7 +92,12 @@ struct SettingsView: View {
     private var generalTab: some View {
         Form {
             Section {
-                SecureField("API key de Groq", text: $apiKey)
+                SecureField("API key de Groq", text: $groqApiKey)
+                SecureField("API key de OpenRouter", text: $openRouterApiKey, prompt: Text("Opcional"))
+            } footer: {
+                Text("Groq se usa para transcribir voz y como proveedor por defecto. Añade una API key de OpenRouter si quieres usar otros modelos en Avanzado.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section {
                 ForEach(Array(languages.enumerated()), id: \.element) { index, code in
@@ -187,34 +204,94 @@ struct SettingsView: View {
     private var advancedTab: some View {
         Form {
             Section {
-                TextField("Transcripción", text: $transcriptionModel)
-                TextField("Refinado", text: $cleanupModel)
+                TextField("Modelo", text: $transcriptionModel)
             } header: {
-                Text("Modelos de Groq")
+                Text("Transcripción (Groq)")
             } footer: {
-                Text("El modelo de transcripción convierte tu voz en texto y el de refinado lo limpia. Déjalos como están salvo que sepas lo que buscas.")
+                Text("Whisper en Groq convierte tu voz en texto.")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
+
             Section {
+                Picker("Proveedor", selection: $cleanupProvider) {
+                    ForEach(LLMProvider.allCases, id: \.self) { provider in
+                        Text(provider.displayName).tag(provider)
+                    }
+                }
+                .pickerStyle(.segmented)
+                TextField("Modelo", text: $cleanupModel)
+                if cleanupProvider == .openRouter && trimmedOpenRouterKey.isEmpty {
+                    missingOpenRouterKeyRow
+                }
+            } header: {
+                Text("Refinado de dictado")
+            } footer: {
+                Text("Limpia y puntúa lo que dictas. En Groq va muy rápido con \(Config.defaultCleanupModel).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .onChange(of: cleanupProvider) { oldValue, newValue in
+                let trimmed = cleanupModel.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty || trimmed == oldValue.defaultCleanupModel {
+                    cleanupModel = newValue.defaultCleanupModel
+                }
+            }
+
+            Section {
+                Picker("Proveedor", selection: $commandProvider) {
+                    ForEach(LLMProvider.allCases, id: \.self) { provider in
+                        Text(provider.displayName).tag(provider)
+                    }
+                }
+                .pickerStyle(.segmented)
+                TextField("Modelo", text: $commandModel)
+                if commandProvider == .openRouter && trimmedOpenRouterKey.isEmpty {
+                    missingOpenRouterKeyRow
+                }
                 TextField("Límite de selección (caracteres)", text: $maxCommandSelection, prompt: Text("Sin límite"))
             } header: {
                 Text("Modo comando")
             } footer: {
-                Text("Déjalo vacío para no limitar el tamaño del texto seleccionado.")
+                Text("Identificador del modelo (p. ej. \(Config.defaultOpenRouterModel) en OpenRouter). Deja el límite vacío para no limitar el tamaño del texto seleccionado.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+            .onChange(of: commandProvider) { oldValue, newValue in
+                let trimmed = commandModel.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty || trimmed == oldValue.defaultCommandModel {
+                    commandModel = newValue.defaultCommandModel
+                }
             }
         }
         .formStyle(.grouped)
     }
 
+    private var missingOpenRouterKeyRow: some View {
+        HStack {
+            Label("Falta la API key de OpenRouter", systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.orange)
+            Spacer()
+            Button("Configurar") { tab = .general }
+                .font(.caption)
+        }
+    }
+
     // MARK: - Actions
 
     /// Pasted keys often drag a trailing newline along; whitespace in the Authorization
-    /// header makes every Groq request fail.
-    private var trimmedKey: String {
-        apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// header makes every request fail.
+    private var trimmedGroqKey: String {
+        groqApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var trimmedOpenRouterKey: String {
+        openRouterApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var usesOpenRouter: Bool {
+        cleanupProvider == .openRouter || commandProvider == .openRouter
     }
 
     private var trimmedNewTerm: String {
@@ -237,11 +314,18 @@ struct SettingsView: View {
     private func save() {
         KeyboardShortcuts.setShortcut(pasteShortcut, for: .pasteLastDictation)
         KeyboardShortcuts.setShortcut(commandShortcut, for: .commandMode)
+        let trimmedTranscription = transcriptionModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedCleanup = cleanupModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedCommand = commandModel.trimmingCharacters(in: .whitespacesAndNewlines)
         var config = initial
-        config.groqApiKey = trimmedKey
+        config.groqApiKey = trimmedGroqKey
+        config.openRouterApiKey = trimmedOpenRouterKey
         config.languages = languages
-        config.transcriptionModel = transcriptionModel
-        config.cleanupModel = cleanupModel
+        config.transcriptionModel = trimmedTranscription.isEmpty ? Config.defaultTranscriptionModel : trimmedTranscription
+        config.cleanupProvider = cleanupProvider
+        config.cleanupModel = trimmedCleanup.isEmpty ? cleanupProvider.defaultCleanupModel : trimmedCleanup
+        config.commandProvider = commandProvider
+        config.commandModel = trimmedCommand.isEmpty ? commandProvider.defaultCommandModel : trimmedCommand
         config.useCursorContext = useCursorContext
         config.paragraphsInLongDictations = paragraphsInLongDictations
         config.maxCommandSelectionCharacters = parsedMaxCommandSelection

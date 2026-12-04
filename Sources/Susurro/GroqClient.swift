@@ -1,23 +1,24 @@
 import Foundation
 
-/// Two Groq calls on OpenAI-compatible endpoints:
-/// 1. Whisper Large v3 for transcription.
-/// 2. A fast chat model that rewrites the raw transcript into clean, final text.
+/// OpenAI-compatible client:
+/// 1. Whisper Large v3 on Groq for transcription.
+/// 2. Chat completions on Groq or OpenRouter for dictation cleanup and command mode.
 struct GroqClient {
-    enum ClientError: LocalizedError {
-        case http(Int, String)
-        case badResponse
+    enum ClientError: LocalizedError, Equatable {
+        case missingApiKey(LLMProvider)
+        case http(LLMProvider, Int, String)
+        case badResponse(LLMProvider)
 
         var errorDescription: String? {
             switch self {
-            case let .http(code, body): return "Groq HTTP \(code): \(body)"
-            case .badResponse: return "Unexpected response from Groq"
+            case let .missingApiKey(provider): return "Falta la API key de \(provider.displayName)"
+            case let .http(provider, code, body): return "\(provider.displayName) HTTP \(code): \(body)"
+            case let .badResponse(provider): return "Unexpected response from \(provider.displayName)"
             }
         }
     }
 
     let config: Config
-    private let base = "https://api.groq.com/openai/v1"
     private let session = URLSession.shared
 
     struct Transcription {
@@ -35,8 +36,9 @@ struct GroqClient {
 
     func transcribe(fileURL: URL) async throws -> Transcription {
         let boundary = "Boundary-\(UUID().uuidString)"
-        var request = makeRequest(path: "audio/transcriptions",
-                                  contentType: "multipart/form-data; boundary=\(boundary)")
+        var request = try makeRequest(provider: .groq,
+                                      path: "audio/transcriptions",
+                                      contentType: "multipart/form-data; boundary=\(boundary)")
 
         var body = Data()
         let audio = try Data(contentsOf: fileURL)
@@ -68,12 +70,13 @@ struct GroqClient {
         body.appendString("--\(boundary)--\r\n")
         request.httpBody = body
 
-        return try await Transcription(verboseJSON: send(request))
+        return try await Transcription(verboseJSON: send(request, provider: .groq))
     }
 
-    func cleanup(transcript: String, model: String, context: String?, technical: Bool,
-                 layout: TextLayout, detectedLanguage: String?) async throws -> String {
+    func cleanup(transcript: String, provider: LLMProvider = .groq, model: String, context: String?,
+                 technical: Bool, layout: TextLayout, detectedLanguage: String?) async throws -> String {
         try await chat(
+            provider: provider,
             system: PromptBuilder.systemPrompt(config: config, context: context,
                                                technical: technical, layout: layout,
                                                detectedLanguage: detectedLanguage),
@@ -84,16 +87,18 @@ struct GroqClient {
         )
     }
 
-    func transform(selection: String, instruction: String, model: String) async throws -> String {
+    func transform(selection: String, instruction: String, provider: LLMProvider = .groq,
+                   model: String) async throws -> String {
         try await chat(
+            provider: provider,
             system: PromptBuilder.commandSystemPrompt(config: config),
             user: PromptBuilder.commandUserMessage(instruction: instruction, selection: selection),
             model: model
         )
     }
 
-    private func chat(system: String, user: String, model: String) async throws -> String {
-        var request = makeRequest(path: "chat/completions", contentType: "application/json")
+    func makeChatRequest(provider: LLMProvider, model: String, system: String, user: String) throws -> URLRequest {
+        var request = try makeRequest(provider: provider, path: "chat/completions", contentType: "application/json")
         request.httpBody = try JSONEncoder().encode(ChatRequest(
             model: model,
             temperature: 0,
@@ -102,11 +107,15 @@ struct GroqClient {
                 .init(role: "user", content: user),
             ]
         ))
+        return request
+    }
 
-        let data = try await send(request)
+    private func chat(provider: LLMProvider, system: String, user: String, model: String) async throws -> String {
+        let request = try makeChatRequest(provider: provider, model: model, system: system, user: user)
+        let data = try await send(request, provider: provider)
         guard let reply = try? JSONDecoder().decode(ChatResponse.self, from: data),
               let content = reply.choices.first?.message.content
-        else { throw ClientError.badResponse }
+        else { throw ClientError.badResponse(provider) }
         return content
     }
 
@@ -161,19 +170,25 @@ struct GroqClient {
 
     // MARK: - Plumbing
 
-    private func makeRequest(path: String, contentType: String) -> URLRequest {
-        var request = URLRequest(url: URL(string: "\(base)/\(path)")!)
+    private func makeRequest(provider: LLMProvider, path: String, contentType: String) throws -> URLRequest {
+        guard config.hasKey(for: provider) else {
+            throw ClientError.missingApiKey(provider)
+        }
+        var request = URLRequest(url: URL(string: "\(provider.baseURL)/\(path)")!)
         request.httpMethod = "POST"
-        request.setValue("Bearer \(config.groqApiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(config.apiKey(for: provider))", forHTTPHeaderField: "Authorization")
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        if provider == .openRouter {
+            request.setValue("Susurro", forHTTPHeaderField: "X-Title")
+        }
         return request
     }
 
-    private func send(_ request: URLRequest) async throws -> Data {
+    private func send(_ request: URLRequest, provider: LLMProvider) async throws -> Data {
         let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw ClientError.badResponse }
+        guard let http = response as? HTTPURLResponse else { throw ClientError.badResponse(provider) }
         guard (200..<300).contains(http.statusCode) else {
-            throw ClientError.http(http.statusCode, String(data: data, encoding: .utf8) ?? "")
+            throw ClientError.http(provider, http.statusCode, String(data: data, encoding: .utf8) ?? "")
         }
         return data
     }
@@ -190,7 +205,7 @@ extension GroqClient.Transcription {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         guard let response = try? decoder.decode(GroqClient.TranscriptionResponse.self, from: data)
-        else { throw GroqClient.ClientError.badResponse }
+        else { throw GroqClient.ClientError.badResponse(.groq) }
         self = response.transcription
     }
 }
