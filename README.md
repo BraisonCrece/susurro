@@ -124,8 +124,11 @@ action as **Pegar último dictado**, next to **Copiar último dictado**.
 
 ## Configuration
 
-Open **Ajustes…** from the menu bar icon (or ⌘,) to set your API key, the language
-and the models. Everything except **Mis datos** and **Fragmentos** lives in
+Open **Ajustes…** from the menu bar icon (or ⌘,). Its panes are **General** (languages,
+cursor context, paragraphs and shortcuts), **Diccionario**, **Mis datos**, **Fragmentos** and
+**Modelos** (API keys and models). Changes apply as you make them; there is no Save button,
+and an emptied Groq key or an OpenRouter model without its key waits until it is complete
+instead of breaking dictation. Everything except **Mis datos** and **Fragmentos** lives in
 `~/.config/susurro/config.json` (created on first launch), which you can also edit by hand —
 restart the app to pick up changes. Those two are personal, so they are kept in a single
 Keychain item, «Susurro · Mis datos», and edited only from the settings window:
