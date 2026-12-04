@@ -1,403 +1,288 @@
-import AppKit
 import KeyboardShortcuts
 import SwiftUI
 
+/// The settings window's content: the pane chosen in the toolbar, as tall as it needs up to
+/// `maxPaneHeight`, past which it scrolls.
 struct SettingsView: View {
-    enum Tab: Hashable { case general, myData, snippets, dictionary, advanced }
-
-    private let initial: Config
-    private let initialVault: Vault?
-    /// The vault comes back only when it changed, so an untouched form never rewrites the
-    /// Keychain item.
-    private let onSave: (Config, Vault?) -> Void
-    private let onCancel: () -> Void
-
-    @State private var tab: Tab
-    /// nil when the Keychain could not be read: the tabs say so instead of offering an empty
-    /// form whose save would wipe the user's data.
-    @State private var vaultDraft: VaultDraft?
-    @State private var groqApiKey: String
-    @State private var openRouterApiKey: String
-    @State private var languages: [String]
-    @State private var transcriptionModel: String
-    @State private var cleanupProvider: LLMProvider
-    @State private var cleanupModel: String
-    @State private var commandProvider: LLMProvider
-    @State private var commandModel: String
-    @State private var useCursorContext: Bool
-    @State private var paragraphsInLongDictations: Bool
-    @State private var dictionary: [String]
-    @State private var pasteShortcut: KeyboardShortcuts.Shortcut?
-    @State private var commandShortcut: KeyboardShortcuts.Shortcut?
-    @State private var maxCommandSelection: String
-    @State private var newTerm = ""
-    @State private var selectedTerm: String?
-
-    init(initial: Config,
-         vault: Vault?,
-         initialTab: Tab = .general,
-         onSave: @escaping (Config, Vault?) -> Void,
-         onCancel: @escaping () -> Void) {
-        self.initial = initial
-        self.initialVault = vault
-        self.onSave = onSave
-        self.onCancel = onCancel
-        _tab = State(initialValue: initialTab)
-        _vaultDraft = State(initialValue: vault.map { VaultDraft($0) })
-        _groqApiKey = State(initialValue: initial.hasKey ? initial.groqApiKey : "")
-        _openRouterApiKey = State(initialValue: initial.openRouterApiKey)
-        _languages = State(initialValue: initial.languages)
-        _transcriptionModel = State(initialValue: initial.transcriptionModel)
-        _cleanupProvider = State(initialValue: initial.cleanupProvider)
-        _cleanupModel = State(initialValue: initial.cleanupModel)
-        _commandProvider = State(initialValue: initial.commandProvider)
-        _commandModel = State(initialValue: initial.commandModel)
-        _useCursorContext = State(initialValue: initial.useCursorContext)
-        _paragraphsInLongDictations = State(initialValue: initial.paragraphsInLongDictations)
-        _dictionary = State(initialValue: initial.dictionary)
-        _pasteShortcut = State(initialValue: KeyboardShortcuts.getShortcut(for: .pasteLastDictation))
-        _commandShortcut = State(initialValue: KeyboardShortcuts.getShortcut(for: .commandMode))
-        _maxCommandSelection = State(initialValue: initial.maxCommandSelectionCharacters.map(String.init) ?? "")
-    }
+    @Bindable var model: SettingsModel
+    let maxPaneHeight: CGFloat
 
     var body: some View {
-        VStack(spacing: 0) {
-            TabView(selection: $tab) {
-                generalTab
-                    .tabItem { Label("General", systemImage: "gearshape") }
-                    .tag(Tab.general)
-                vaultTab { MyDataSettings(draft: $0) }
-                    .tabItem { Label("Mis datos", systemImage: "person.text.rectangle") }
-                    .tag(Tab.myData)
-                vaultTab { SnippetsSettings(snippets: $0.snippets) }
-                    .tabItem { Label("Fragmentos", systemImage: "text.quote") }
-                    .tag(Tab.snippets)
-                dictionaryTab
-                    .tabItem { Label("Diccionario", systemImage: "character.book.closed") }
-                    .tag(Tab.dictionary)
-                advancedTab
-                    .tabItem { Label("Avanzado", systemImage: "slider.horizontal.3") }
-                    .tag(Tab.advanced)
-            }
-            .padding([.top, .horizontal], 12)
-
-            Divider()
-
-            HStack {
-                HStack(spacing: 6) {
-                    Link("API key de Groq", destination: URL(string: "https://console.groq.com/keys")!)
-                    Text("·").foregroundStyle(.secondary)
-                    Link("OpenRouter", destination: URL(string: "https://openrouter.ai/keys")!)
-                }
-                .font(.caption)
-                Spacer()
-                Button("Cancelar", action: onCancel)
-                    .keyboardShortcut(.cancelAction)
-                Button("Guardar", action: save)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(trimmedGroqKey.isEmpty || (usesOpenRouter && trimmedOpenRouterKey.isEmpty))
-            }
-            .padding(14)
-        }
-        .frame(width: 540, height: 600)
-    }
-
-    // MARK: - Tabs
-
-    private var generalTab: some View {
-        Form {
-            Section {
-                SecureField("API key de Groq", text: $groqApiKey)
-                SecureField("API key de OpenRouter", text: $openRouterApiKey, prompt: Text("Opcional"))
-            } footer: {
-                Text("Groq se usa para transcribir voz y como proveedor por defecto. Añade una API key de OpenRouter si quieres usar otros modelos en Avanzado.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                ForEach(Array(languages.enumerated()), id: \.element) { index, code in
-                    HStack {
-                        Text("\(index + 1).")
-                            .foregroundColor(.secondary)
-                            .monospacedDigit()
-                        Text(DictationLanguage.name(for: code))
-                        Spacer()
-                        Button {
-                            languages.removeAll { $0 == code }
-                        } label: {
-                            Image(systemName: "minus.circle")
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundColor(.secondary)
-                        .help("Quitar idioma")
-                    }
-                }
-                .onMove { from, to in
-                    languages.move(fromOffsets: from, toOffset: to)
-                }
-
-                if languages.isEmpty {
-                    Text("Sin idiomas: detección automática pura.")
-                        .foregroundColor(.secondary)
-                }
-                let available = DictationLanguage.catalog.filter { !languages.contains($0.code) }
-                if !available.isEmpty {
-                    Menu("Añadir idioma…") {
-                        ForEach(available) { language in
-                            Button(language.name) { languages.append(language.code) }
-                        }
-                    }
-                }
-            } header: {
-                Text("Idiomas del dictado")
-            } footer: {
-                Text("En orden de preferencia — arrastra para reordenar. Lo dictado solo saldrá en estos idiomas; las confusiones (gallego escrito a la portuguesa) se corrigen solas.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            Section {
-                Toggle("Contexto del cursor", isOn: $useCursorContext)
-            } footer: {
-                Text("Con el contexto activo, Susurro lee el texto junto al cursor para continuar frases con el espaciado y las mayúsculas correctos.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            Section {
-                Toggle("Párrafos en dictados largos", isOn: $paragraphsInLongDictations)
-            } footer: {
-                Text("Un dictado largo llega en oraciones completas y en párrafos donde cambia la idea, con tus mismas palabras.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                KeyboardShortcuts.Recorder("Modo comando", shortcut: $commandShortcut)
-            } footer: {
-                Text("Transforma el texto seleccionado con tu voz. Mantén pulsado o haz un toque para manos libres; ⌥ izquierdo cancela.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                KeyboardShortcuts.Recorder("Pegar último dictado", shortcut: $pasteShortcut)
-            } footer: {
-                Text("Pega lo último que dictaste donde esté el cursor y lo deja en el portapapeles, por si se perdió porque ningún campo tenía el foco.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
+        pane
+            .frame(width: 600)
+            .frame(maxHeight: maxPaneHeight)
     }
 
     @ViewBuilder
-    private func vaultTab<Content: View>(@ViewBuilder _ content: (Binding<VaultDraft>) -> Content) -> some View {
-        if let draft = Binding($vaultDraft) {
+    private var pane: some View {
+        switch model.section {
+        case .general:
+            GeneralSettings(form: $model.form)
+        case .dictionary:
+            DictionarySettings(terms: $model.form.dictionary)
+        case .myData:
+            vaultPane { MyDataSettings(draft: $0, saveFailed: model.vaultSaveFailed) }
+        case .snippets:
+            vaultPane { SnippetsSettings(snippets: $0.snippets, saveFailed: model.vaultSaveFailed) }
+        case .models:
+            ModelsSettings(form: $model.form, saved: model.savedConfig)
+        }
+    }
+
+    @ViewBuilder
+    private func vaultPane<Content: View>(@ViewBuilder _ content: (Binding<VaultDraft>) -> Content) -> some View {
+        if let draft = Binding($model.vaultDraft) {
             content(draft)
         } else {
-            UnreadableVaultView()
+            UnreadableVaultView(retry: model.retryVaultRead)
         }
     }
+}
 
-    private var dictionaryTab: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Términos que Susurro suele escribir mal: nombres propios, marcas, jerga. Se transcriben y se corrigen siempre con esta grafía exacta.")
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+/// Settings › General: how dictation writes and the keys that start it.
+struct GeneralSettings: View {
+    @Binding var form: SettingsForm
 
-            List(selection: $selectedTerm) {
-                ForEach(dictionary, id: \.self) { term in
-                    Text(term).tag(term)
-                }
-            }
-            .listStyle(.bordered)
-
-            HStack(spacing: 8) {
-                TextField("Nuevo término (p. ej. Claude)", text: $newTerm)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(addTerm)
-                Button(action: addTerm) { Image(systemName: "plus") }
-                    .disabled(trimmedNewTerm.isEmpty)
-                    .help("Añadir término")
-                Button(action: removeSelectedTerm) { Image(systemName: "minus") }
-                    .disabled(selectedTerm == nil)
-                    .help("Eliminar el término seleccionado")
-            }
-        }
-        .padding(16)
-    }
-
-    private var advancedTab: some View {
+    var body: some View {
         Form {
-            Section {
-                TextField("Modelo", text: $transcriptionModel)
-            } header: {
-                Text("Transcripción (Groq)")
-            } footer: {
-                Text("Whisper en Groq convierte tu voz en texto.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            LanguagesSection(languages: $form.languages)
 
-            Section {
-                Picker("Proveedor", selection: $cleanupProvider) {
-                    ForEach(LLMProvider.allCases, id: \.self) { provider in
-                        Text(provider.displayName).tag(provider)
-                    }
+            Section("Texto") {
+                Toggle(isOn: $form.useCursorContext) {
+                    Text("Contexto del cursor")
+                    Text("Lee el texto junto al cursor para seguir la frase con el espaciado y las mayúsculas correctos")
                 }
-                .pickerStyle(.segmented)
-                TextField("Modelo", text: $cleanupModel)
-                if cleanupProvider == .openRouter && trimmedOpenRouterKey.isEmpty {
-                    missingOpenRouterKeyRow
-                }
-            } header: {
-                Text("Refinado de dictado")
-            } footer: {
-                Text("Limpia y puntúa lo que dictas. En Groq va muy rápido con \(Config.defaultCleanupModel).")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .onChange(of: cleanupProvider) { oldValue, newValue in
-                let trimmed = cleanupModel.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmed.isEmpty || trimmed == oldValue.defaultCleanupModel {
-                    cleanupModel = newValue.defaultCleanupModel
+                Toggle(isOn: $form.paragraphsInLongDictations) {
+                    Text("Párrafos en dictados largos")
+                    Text("Ordena un dictado largo en oraciones y párrafos, con tus mismas palabras")
                 }
             }
 
             Section {
-                Picker("Proveedor", selection: $commandProvider) {
-                    ForEach(LLMProvider.allCases, id: \.self) { provider in
-                        Text(provider.displayName).tag(provider)
-                    }
+                LabeledContent("Dictar", value: "⌥ derecho")
+                KeyboardShortcuts.Recorder(for: .commandMode) {
+                    Text("Modo comando")
+                    Text("Transforma lo seleccionado con tu voz o escribe un dato guardado")
                 }
-                .pickerStyle(.segmented)
-                TextField("Modelo", text: $commandModel)
-                if commandProvider == .openRouter && trimmedOpenRouterKey.isEmpty {
-                    missingOpenRouterKeyRow
+                KeyboardShortcuts.Recorder(for: .pasteLastDictation) {
+                    Text("Pegar último dictado")
+                    Text("Lo pega donde esté el cursor y lo deja en el portapapeles")
                 }
-                TextField("Límite de selección (caracteres)", text: $maxCommandSelection, prompt: Text("Sin límite"))
             } header: {
-                Text("Modo comando")
+                Text("Atajos de teclado")
             } footer: {
-                Text("Identificador del modelo (p. ej. \(Config.defaultOpenRouterModel) en OpenRouter). Deja el límite vacío para no limitar el tamaño del texto seleccionado.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .onChange(of: commandProvider) { oldValue, newValue in
-                let trimmed = commandModel.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmed.isEmpty || trimmed == oldValue.defaultCommandModel {
-                    commandModel = newValue.defaultCommandModel
-                }
+                Text("Mantén pulsado mientras hablas o toca una vez para manos libres. ⌥ izquierdo cancela.")
             }
         }
         .formStyle(.grouped)
     }
+}
 
-    private var missingOpenRouterKeyRow: some View {
-        HStack {
-            Label("Falta la API key de OpenRouter", systemImage: "exclamationmark.triangle.fill")
-                .font(.caption)
-                .foregroundStyle(.orange)
-            Spacer()
-            Button("Configurar") { tab = .general }
-                .font(.caption)
+private struct LanguagesSection: View {
+    @Binding var languages: [String]
+
+    var body: some View {
+        Section {
+            ForEach(Array(languages.enumerated()), id: \.element) { index, code in
+                let name = DictationLanguage.name(for: code)
+                LabeledContent {
+                    RemoveRowButton(label: "Quitar \(name)") { languages.removeAll { $0 == code } }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(index + 1, format: .number)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Text(name)
+                    }
+                }
+            }
+            .onMove { languages.move(fromOffsets: $0, toOffset: $1) }
+
+            if languages.isEmpty {
+                Text("Ninguno: se detecta cualquier idioma")
+                    .foregroundStyle(.secondary)
+            }
+
+            let available = DictationLanguage.catalog.filter { !languages.contains($0.code) }
+            if !available.isEmpty {
+                Menu("Añadir idioma") {
+                    ForEach(available) { language in
+                        Button(language.name) { languages.append(language.code) }
+                    }
+                }
+                .menuStyle(.button)
+                .buttonStyle(.borderless)
+                .fixedSize()
+            }
+        } header: {
+            Text("Idiomas del dictado")
+        } footer: {
+            Text("Por orden de preferencia; arrastra para cambiarlo. Lo dictado sale siempre en uno de ellos, aunque suene a otro parecido.")
         }
     }
+}
 
-    // MARK: - Actions
+/// Settings › Diccionario: spellings Susurro must get right.
+struct DictionarySettings: View {
+    @Binding var terms: [String]
+    @State private var newTerm = ""
 
-    /// Pasted keys often drag a trailing newline along; whitespace in the Authorization
-    /// header makes every request fail.
-    private var trimmedGroqKey: String {
-        groqApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+    var body: some View {
+        Form {
+            Section {
+                ForEach(terms, id: \.self) { term in
+                    LabeledContent {
+                        RemoveRowButton(label: "Quitar \(term)") { terms.removeAll { $0 == term } }
+                    } label: {
+                        Text(term)
+                    }
+                }
+                .onMove { terms.move(fromOffsets: $0, toOffset: $1) }
 
-    private var trimmedOpenRouterKey: String {
-        openRouterApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+                if terms.isEmpty {
+                    Text("Aún no hay términos")
+                        .foregroundStyle(.secondary)
+                }
 
-    private var usesOpenRouter: Bool {
-        cleanupProvider == .openRouter || commandProvider == .openRouter
+                HStack(spacing: 8) {
+                    TextField("Nuevo término", text: $newTerm, prompt: Text("p. ej. Kubernetes"))
+                        .onSubmit(add)
+                    Button("Añadir", action: add)
+                        .disabled(trimmedNewTerm.isEmpty)
+                }
+            } footer: {
+                Text("Nombres propios, marcas y jerga que Susurro debe escribir siempre así. Si la lista es larga, los primeros cuentan más.")
+            }
+        }
+        .formStyle(.grouped)
     }
 
     private var trimmedNewTerm: String {
         newTerm.trimmingCharacters(in: .whitespaces)
     }
 
-    private func addTerm() {
+    private func add() {
         let term = trimmedNewTerm
+        guard !term.isEmpty else { return }
         newTerm = ""
-        guard !term.isEmpty, !dictionary.contains(term) else { return }
-        dictionary.append(term)
-    }
-
-    private func removeSelectedTerm() {
-        guard let selectedTerm else { return }
-        dictionary.removeAll { $0 == selectedTerm }
-        self.selectedTerm = nil
-    }
-
-    private func save() {
-        KeyboardShortcuts.setShortcut(pasteShortcut, for: .pasteLastDictation)
-        KeyboardShortcuts.setShortcut(commandShortcut, for: .commandMode)
-        let trimmedTranscription = transcriptionModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedCleanup = cleanupModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedCommand = commandModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        var config = initial
-        config.groqApiKey = trimmedGroqKey
-        config.openRouterApiKey = trimmedOpenRouterKey
-        config.languages = languages
-        config.transcriptionModel = trimmedTranscription.isEmpty ? Config.defaultTranscriptionModel : trimmedTranscription
-        config.cleanupProvider = cleanupProvider
-        config.cleanupModel = trimmedCleanup.isEmpty ? cleanupProvider.defaultCleanupModel : trimmedCleanup
-        config.commandProvider = commandProvider
-        config.commandModel = trimmedCommand.isEmpty ? commandProvider.defaultCommandModel : trimmedCommand
-        config.useCursorContext = useCursorContext
-        config.paragraphsInLongDictations = paragraphsInLongDictations
-        config.maxCommandSelectionCharacters = parsedMaxCommandSelection
-        config.dictionary = dictionary
-        let vault = vaultDraft?.vault
-        onSave(config, vault == initialVault ? nil : vault)
-    }
-
-    private var parsedMaxCommandSelection: Int? {
-        let trimmed = maxCommandSelection.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = Int(trimmed), value > 0 else { return nil }
-        return value
+        if !terms.contains(term) { terms.append(term) }
     }
 }
 
-/// Hosts the SwiftUI settings form in a regular window; AppActivation flips the app out of
-/// accessory mode while it is open so the fields can take keyboard focus.
-final class SettingsWindowController: NSObject, NSWindowDelegate {
-    private var window: NSWindow?
+/// Settings › Modelos: the services Susurro calls, their keys and the models it asks for.
+struct ModelsSettings: View {
+    @Binding var form: SettingsForm
+    /// What is in effect, to say when a change is waiting for a key.
+    let saved: Config
 
-    func show(config: Config, vault: Vault?, tab: SettingsView.Tab = .general,
-              onSave: @escaping (Config, Vault?) -> Void) {
-        if let window {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
+    var body: some View {
+        let applied = form.applied(to: saved)
+        Form {
+            Section {
+                SecureField("Groq", text: $form.groqApiKey, prompt: Text("gsk_…"))
+                if form.groqApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    SettingsWarning("Falta la API key de Groq",
+                                    detail: applied.hasKey ? "Mientras tanto se usa la anterior" : "Sin ella no se puede dictar")
+                }
+                SecureField("OpenRouter", text: $form.openRouterApiKey, prompt: Text("Opcional"))
+            } header: {
+                Text("API keys")
+            } footer: {
+                Text("Groq transcribe tu voz y refina el texto; consíguela gratis en [console.groq.com](https://console.groq.com/keys). OpenRouter da acceso a otros modelos; consíguela en [openrouter.ai](https://openrouter.ai/keys).")
+            }
+
+            Section {
+                TextField("Modelo", text: $form.transcriptionModel, prompt: Text(Config.defaultTranscriptionModel))
+            } header: {
+                Text("Transcripción")
+            } footer: {
+                Text("Whisper en Groq convierte tu voz en texto.")
+            }
+
+            Section {
+                ProviderPicker(provider: $form.cleanupProvider)
+                TextField("Modelo", text: $form.cleanupModel, prompt: Text(form.cleanupProvider.defaultCleanupModel))
+                if form.cleanupProvider == .openRouter, !applied.hasOpenRouterKey {
+                    MissingOpenRouterKey(inUse: applied.cleanupProvider)
+                }
+            } header: {
+                Text("Refinado del dictado")
+            } footer: {
+                Text("Limpia y puntúa lo que dictas.")
+            }
+
+            Section {
+                ProviderPicker(provider: $form.commandProvider)
+                TextField("Modelo", text: $form.commandModel, prompt: Text(form.commandProvider.defaultCommandModel))
+                if form.commandProvider == .openRouter, !applied.hasOpenRouterKey {
+                    MissingOpenRouterKey(inUse: applied.commandProvider)
+                }
+                TextField("Límite de selección", value: $form.maxCommandSelection, format: .number,
+                          prompt: Text("Sin límite"))
+            } header: {
+                Text("Modo comando")
+            } footer: {
+                Text("El límite, en caracteres, evita mandar al modelo selecciones enormes.")
+            }
         }
+        .formStyle(.grouped)
+    }
+}
 
-        let view = SettingsView(
-            initial: config,
-            vault: vault,
-            initialTab: tab,
-            onSave: { [weak self] updated, vault in onSave(updated, vault); self?.window?.close() },
-            onCancel: { [weak self] in self?.window?.close() }
-        )
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.title = "Configuración de Susurro"
-        window.styleMask = [.titled, .closable]
-        window.isReleasedWhenClosed = false
-        window.delegate = self
-        window.center()
-        self.window = window
-        AppActivation.windowDidOpen()
-        window.makeKeyAndOrderFront(nil)
+private struct ProviderPicker: View {
+    @Binding var provider: LLMProvider
+
+    var body: some View {
+        Picker("Proveedor", selection: $provider) {
+            ForEach(LLMProvider.allCases) { provider in
+                Text(provider.displayName).tag(provider)
+            }
+        }
+    }
+}
+
+private struct MissingOpenRouterKey: View {
+    let inUse: LLMProvider
+
+    var body: some View {
+        SettingsWarning("Falta la API key de OpenRouter",
+                        detail: inUse == .openRouter ? nil : "Mientras tanto se usa \(inUse.displayName)")
+    }
+}
+
+/// A form row that says what is missing and what happens meanwhile.
+struct SettingsWarning: View {
+    let title: String
+    let detail: String?
+
+    init(_ title: String, detail: String? = nil) {
+        self.title = title
+        self.detail = detail
     }
 
-    func windowWillClose(_ notification: Notification) {
-        window = nil
-        AppActivation.windowDidClose()
+    var body: some View {
+        Label {
+            Text(title)
+            if let detail { Text(detail) }
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+        }
+    }
+}
+
+/// The trailing (−) that removes a row from a settings list.
+struct RemoveRowButton: View {
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "minus.circle")
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .help(label)
+        .accessibilityLabel(label)
     }
 }

@@ -481,36 +481,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Config actions
 
     @objc private func openSettings() {
-        showSettings(on: .general)
+        showSettings(on: nil)
     }
 
-    private func showSettings(on tab: SettingsView.Tab) {
+    /// Opens on `section`, or on the pane used last. Every change is saved as it happens.
+    private func showSettings(on section: SettingsSection?) {
+        guard !settings.bringToFront(on: section) else { return }
         let keychain = KeychainVault()
-        let vault: Vault?
-        do {
-            vault = try keychain.load()
-        } catch {
-            NSLog("[Susurro] could not read Mis datos from the Keychain: \(error.localizedDescription)")
-            vault = nil
+        let loadVault: () -> Vault? = {
+            do {
+                return try keychain.load()
+            } catch {
+                NSLog("[Susurro] could not read Mis datos from the Keychain: \(error.localizedDescription)")
+                return nil
+            }
         }
-        settings.show(config: config, vault: vault, tab: tab) { [weak self] updated, changedVault in
-            guard let self else { return }
+        let saveConfig: (Config) -> Void = { [weak self] updated in
             do {
                 try updated.save()
-                self.config = updated
+                self?.config = updated
             } catch {
                 NSLog("[Susurro] failed to save config: \(error)")
             }
-            guard let changedVault else { return }
+        }
+        let saveVault: (Vault) throws -> Void = { [weak self] vault in
             do {
-                try keychain.save(changedVault)
+                try keychain.save(vault)
             } catch {
                 NSLog("[Susurro] failed to save Mis datos: \(error.localizedDescription)")
-                self.showLastError("No se pudo guardar Mis datos en el Llavero")
+                self?.showLastError("No se pudo guardar Mis datos en el Llavero")
+                throw error
             }
         }
+        settings.open(on: section, config: config, vault: loadVault(),
+                      saveConfig: saveConfig, saveVault: saveVault, loadVault: loadVault)
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        settings.flush()
+    }
 }
 
 extension AppDelegate: NSMenuItemValidation {

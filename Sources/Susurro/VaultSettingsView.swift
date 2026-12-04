@@ -3,19 +3,25 @@ import SwiftUI
 /// Settings › Mis datos: what Command Mode can type for the user when nothing is selected.
 struct MyDataSettings: View {
     @Binding var draft: VaultDraft
+    let saveFailed: Bool
     @State private var expandedAddresses: Set<UUID> = []
 
     var body: some View {
         Form {
             Section {
+            } footer: {
+                Text("El modo comando los escribe donde esté el cursor cuando no hay nada seleccionado. Prueba con «pon mi email del trabajo».")
+            }
+
+            if saveFailed { KeychainSaveFailed() }
+
+            Section("Persona") {
                 TextField("Nombre", text: $draft.givenName)
                 TextField("Primer apellido", text: $draft.firstSurname)
                 TextField("Segundo apellido", text: $draft.secondSurname)
                 BirthDateRow(date: $draft.birthDate)
                 CountryPicker(title: "Nacionalidad", code: $draft.nationality)
                 TextField("DNI/NIE", text: $draft.idDocument)
-            } header: {
-                Text("Persona")
             }
 
             LabeledRowsSection(title: "Emails", addTitle: "Añadir email", rows: $draft.emails,
@@ -28,9 +34,7 @@ struct MyDataSettings: View {
 
             Section {
             } footer: {
-                Text("Sin seleccionar nada, mantén el atajo del modo comando y di, por ejemplo, «pon mi email del trabajo». Se guarda en el Llavero de este Mac: el modelo solo ve los nombres («Email · Trabajo»), nunca los valores.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("Se guardan en el Llavero de este Mac. El modelo solo ve sus nombres, como «Email · Trabajo», nunca los valores.")
             }
         }
         .formStyle(.grouped)
@@ -48,7 +52,7 @@ struct MyDataSettings: View {
                     TextField("Ciudad", text: $row.address.city)
                     TextField("Provincia", text: $row.address.province)
                     CountryPicker(title: "País", code: $row.address.country)
-                    Button("Quitar esta dirección", role: .destructive) {
+                    RemoveItemButton(title: "Quitar dirección") {
                         draft.addresses.removeAll { $0.id == row.id }
                     }
                 } label: {
@@ -65,9 +69,7 @@ struct MyDataSettings: View {
         } header: {
             Text("Direcciones")
         } footer: {
-            Text("Ponles el nombre con el que las vas a pedir: «Mi casa», «Casa de mi madre», «Residencia fiscal». La primera es la principal; arrastra para reordenar.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Text("La primera es la principal. Ponles el nombre con el que las pedirás: «Mi casa», «Casa de mi madre».")
         }
     }
 
@@ -83,89 +85,84 @@ struct MyDataSettings: View {
 /// Settings › Fragmentos: texts Command Mode pastes by name («pon mi firma»).
 struct SnippetsSettings: View {
     @Binding var snippets: [VaultDraft.SnippetRow]
-    @State private var selection: UUID?
+    let saveFailed: Bool
+    @State private var expanded: Set<UUID> = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Textos que pegas a menudo: tu firma, el enlace a tu calendario, una respuesta tipo. Sin seleccionar nada, mantén el atajo del modo comando y di su nombre, por ejemplo «pon mi firma».")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(alignment: .top, spacing: 12) {
-                VStack(spacing: 6) {
-                    List(selection: $selection) {
-                        ForEach(snippets) { row in
-                            Text(row.snippet.name.isEmpty ? "Sin nombre" : row.snippet.name)
-                                .foregroundStyle(row.snippet.name.isEmpty ? .secondary : .primary)
-                                .tag(row.id)
-                        }
-                        .onMove { snippets.move(fromOffsets: $0, toOffset: $1) }
-                    }
-                    .listStyle(.bordered)
-
-                    HStack(spacing: 8) {
-                        Button(action: add) { Image(systemName: "plus") }
-                            .help("Añadir fragmento")
-                        Button(action: removeSelected) { Image(systemName: "minus") }
-                            .disabled(selection == nil)
-                            .help("Eliminar el fragmento seleccionado")
-                        Spacer()
-                    }
-                }
-                .frame(width: 170)
-
-                editor
+        if snippets.isEmpty {
+            ContentUnavailableView {
+                Label("Aún no hay fragmentos", systemImage: "text.quote")
+            } description: {
+                Text("Guarda tu firma, el enlace a tu calendario o una respuesta tipo, y pégalos diciendo su nombre con el modo comando.")
+            } actions: {
+                Button("Añadir fragmento", action: add)
             }
-        }
-        .padding(16)
-        .onAppear {
-            if selection == nil { selection = snippets.first?.id }
-        }
-    }
-
-    @ViewBuilder
-    private var editor: some View {
-        if let index = snippets.firstIndex(where: { $0.id == selection }) {
-            VStack(alignment: .leading, spacing: 8) {
-                TextField("Nombre", text: $snippets[index].snippet.name, prompt: Text("Firma"))
-                    .textFieldStyle(.roundedBorder)
-                TextEditor(text: $snippets[index].snippet.text)
-                    .font(.body)
-                    .scrollContentBackground(.hidden)
-                    .padding(6)
-                    .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.separator))
-            }
-        } else if snippets.isEmpty {
-            ContentUnavailableView("Aún no hay fragmentos", systemImage: "text.quote",
-                                   description: Text("Añade el primero con +."))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(height: 320)
         } else {
-            ContentUnavailableView("Ningún fragmento seleccionado", systemImage: "text.quote",
-                                   description: Text("Elige uno de la lista."))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Form {
+                if saveFailed { KeychainSaveFailed() }
+
+                Section {
+                    ForEach($snippets) { $row in
+                        DisclosureGroup(isExpanded: expansion(of: row.id)) {
+                            TextField("Nombre", text: $row.snippet.name, prompt: Text("Firma"))
+                            SnippetTextEditor(text: $row.snippet.text)
+                            RemoveItemButton(title: "Quitar fragmento") {
+                                snippets.removeAll { $0.id == row.id }
+                            }
+                        } label: {
+                            SnippetSummary(snippet: row.snippet)
+                        }
+                    }
+                    .onMove { snippets.move(fromOffsets: $0, toOffset: $1) }
+
+                    Button("Añadir fragmento", action: add)
+                } footer: {
+                    Text("Sin nada seleccionado, mantén el atajo del modo comando y di su nombre, por ejemplo «pon mi firma».")
+                }
+            }
+            .formStyle(.grouped)
         }
     }
 
     private func add() {
         let row = VaultDraft.SnippetRow(snippet: Snippet(name: "", text: ""))
         snippets.append(row)
-        selection = row.id
+        expanded.insert(row.id)
     }
 
-    private func removeSelected() {
-        snippets.removeAll { $0.id == selection }
-        selection = nil
+    private func expansion(of id: UUID) -> Binding<Bool> {
+        Binding {
+            expanded.contains(id)
+        } set: { isExpanded in
+            if isExpanded { expanded.insert(id) } else { expanded.remove(id) }
+        }
     }
 }
 
 /// Shown instead of Mis datos and Fragmentos when the Keychain could not be read, so that
-/// saving never overwrites the user's data with an empty form.
+/// nothing ever overwrites the user's data with an empty form.
 struct UnreadableVaultView: View {
+    let retry: () -> Void
+
     var body: some View {
-        ContentUnavailableView("No se pudo leer el Llavero", systemImage: "lock.trianglebadge.exclamationmark",
-                               description: Text("Cierra la configuración y vuelve a abrirla. Si macOS te pregunta, permite que Susurro use su elemento «Susurro · Mis datos»."))
+        ContentUnavailableView {
+            Label("No se pudo leer el Llavero", systemImage: "lock.trianglebadge.exclamationmark")
+        } description: {
+            Text("Si macOS te pregunta, permite que Susurro use su elemento «Susurro · Mis datos».")
+        } actions: {
+            Button("Volver a intentarlo", action: retry)
+        }
+        .frame(height: 320)
+    }
+}
+
+private struct KeychainSaveFailed: View {
+    var body: some View {
+        Section {
+            SettingsWarning("No se pudo guardar en el Llavero",
+                            detail: "Se vuelve a intentar con el próximo cambio y al cerrar la ventana")
+        }
     }
 }
 
@@ -182,17 +179,11 @@ private struct LabeledRowsSection: View {
             ForEach($rows) { $row in
                 HStack(spacing: 8) {
                     TextField("Etiqueta", text: $row.label, prompt: Text(labelPrompt))
-                        .frame(width: 130)
+                        .frame(width: 140)
                     TextField("Valor", text: $row.value, prompt: Text(valuePrompt))
-                    Button {
+                    RemoveRowButton(label: "Quitar \(row.label.isEmpty ? title.lowercased() : row.label)") {
                         rows.removeAll { $0.id == row.id }
-                    } label: {
-                        Image(systemName: "minus.circle")
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .help("Quitar")
-                    .accessibilityLabel("Quitar \(row.label.isEmpty ? title : row.label)")
                 }
                 .labelsHidden()
             }
@@ -203,11 +194,39 @@ private struct LabeledRowsSection: View {
             Text(title)
         } footer: {
             if ranked {
-                Text("El primero es el principal: se usa si no dices cuál. Arrastra para reordenar.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("El primero es el principal: se usa si no dices cuál.")
             }
         }
+    }
+}
+
+/// Removing a whole address or snippet takes opening it first, so a stray click on a
+/// collapsed row never deletes it.
+private struct RemoveItemButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        HStack {
+            Spacer()
+            Button(title, role: .destructive, action: action)
+        }
+    }
+}
+
+/// A multi-line field drawn like a text view, since a snippet is usually several lines.
+private struct SnippetTextEditor: View {
+    @Binding var text: String
+
+    var body: some View {
+        TextEditor(text: $text)
+            .font(.body)
+            .scrollContentBackground(.hidden)
+            .padding(4)
+            .frame(minHeight: 88)
+            .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
+            .accessibilityLabel("Texto")
     }
 }
 
@@ -229,6 +248,24 @@ private struct AddressSummary: View {
     }
 }
 
+private struct SnippetSummary: View {
+    let snippet: Snippet
+
+    var body: some View {
+        let firstLine = snippet.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        VStack(alignment: .leading, spacing: 2) {
+            Text(snippet.name.isEmpty ? "Fragmento sin nombre" : snippet.name)
+                .foregroundStyle(snippet.name.isEmpty ? .secondary : .primary)
+            if !firstLine.isEmpty {
+                Text(firstLine)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+}
+
 private struct BirthDateRow: View {
     @Binding var date: Date?
 
@@ -239,15 +276,7 @@ private struct BirthDateRow: View {
                     DatePicker("Fecha de nacimiento", selection: picked, displayedComponents: .date)
                         .labelsHidden()
                         .datePickerStyle(.field)
-                    Button {
-                        date = nil
-                    } label: {
-                        Image(systemName: "minus.circle")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .help("Quitar la fecha")
-                    .accessibilityLabel("Quitar la fecha de nacimiento")
+                    RemoveRowButton(label: "Quitar la fecha de nacimiento") { date = nil }
                 }
             } else {
                 Button("Añadir") {
