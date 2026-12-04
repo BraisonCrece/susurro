@@ -71,8 +71,10 @@ Nothing selected? Command Mode types something you saved instead. Add your detai
 Add reusable texts, like your email signature or your calendar link, under **Fragmentos**.
 
 Then, with the cursor in any field and nothing selected, hold **⌥⇧Space** and say *"pon mi
-email del trabajo"*, *"la dirección de casa de mi madre"* or *"mi firma"*. The first email,
-phone or address in each list is the principal one, used when you don't say which.
+email del trabajo"*, *"la dirección de casa de mi madre"* or *"mi firma"*. *"Pon aquí mis
+datos"* pastes a card with your principal data: name, ID, birth date, nationality, email,
+phone and address. The first email, phone or address in each list is the principal one,
+used when you don't say which.
 Addresses come out on one line in single-line fields and on several in text areas.
 
 The language model only sees the names of what you saved ("Email · Trabajo"), never the
