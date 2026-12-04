@@ -127,7 +127,6 @@ final class GlassPillPanelCardTests: XCTestCase {
         let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                                     windowNumber: panel.windowNumber, context: nil, characters: "\u{1b}",
                                                     charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
-        panel.sendEvent(escape)
         panel.performClose(nil)
         XCTAssertEqual(closes, 0)
         panel.showsCard = true

@@ -49,6 +49,7 @@ final class GlassPill {
     private static let log = Logger(subsystem: "com.local.susurro", category: "overlay")
     private static let visibilityAudit: TimeInterval = 0.35
     private static let copiedFor: TimeInterval = 1.5
+    private static let keyboardCheck: TimeInterval = 0.1
     private(set) var panel = GlassPillPanel()
     private let display = PillDisplay()
     private let level = PillLevel()
@@ -180,8 +181,33 @@ final class GlassPill {
     }
 
     private func send(_ event: PillLifecycle.Event) {
+        let showedCard = panel.showsCard
         for effect in lifecycle.handle(event) { perform(effect) }
         panel.showsCard = lifecycle.showsCard
+        if showedCard, !panel.showsCard { returnTheKeyboard() }
+    }
+
+    /// While its text has focus, the nonactivating panel borrows the keyboard from the app in
+    /// front: AppKit reports Susurro active, yet that app stays frontmost. A closing card
+    /// hands the keyboard back as it starts to close, not once the panel orders out.
+    private func returnTheKeyboard() {
+        guard panel.isKeyWindow else { return }
+        let front = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 }
+        var handedBack = false
+        if let front {
+            NSApp.yieldActivation(to: front)
+            handedBack = front.activate(from: .current)
+        }
+        if !handedBack { NSApp.deactivate() }
+        let app = front?.bundleIdentifier ?? "none"
+        Self.log.notice("card closing with the keyboard: returned to \(app, privacy: .public), allowed \(handedBack)")
+        after(Self.keyboardCheck) { pill in
+            let now = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"
+            Self.log.notice("""
+                keyboard after the card: panel key \(pill.panel.isKeyWindow), Susurro active \(NSApp.isActive), \
+                in front \(now, privacy: .public)
+                """)
+        }
     }
 
     private func perform(_ effect: PillLifecycle.Effect) {

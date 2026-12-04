@@ -33,11 +33,9 @@ final class GlassPillPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     /// Esc closes the card wherever its focus sits: the text view alone hears it only as the
-    /// first responder. Keys typed while a card closes are dropped instead of beeping.
+    /// first responder.
     override func sendEvent(_ event: NSEvent) {
-        guard event.type == .keyDown else { return super.sendEvent(event) }
-        guard showsCard else { return }
-        guard event.keyCode == Self.escapeKeyCode else { return super.sendEvent(event) }
+        guard showsCard, event.type == .keyDown, event.keyCode == Self.escapeKeyCode else { return super.sendEvent(event) }
         onClose()
     }
 
