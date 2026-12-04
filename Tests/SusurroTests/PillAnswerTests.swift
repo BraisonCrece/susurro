@@ -162,14 +162,44 @@ final class AnswerScrollViewTests: XCTestCase {
         XCTAssertFalse(scroll.hasVerticalScroller)
     }
 
-    func testTheScrollerOnlyShowsOnceTheReaderScrollsAnAnswerTallerThanTheCard() {
+    func testTheScrollerOnlyShowsOnceTheReaderScrollsAnAnswerTallerThanTheCard() throws {
         let scroll = AnswerScrollView(frame: NSRect(x: 0, y: 0, width: 408, height: 100))
         scroll.restingHeight = 100
         scroll.show(String(repeating: "Una línea que llena la tarjeta poco a poco.\n", count: 12))
         XCTAssertEqual(offset(of: scroll), tail(of: scroll))
         XCTAssertFalse(scroll.hasVerticalScroller)
+        // AppKit moving the clip on its own, as it does while the text view resizes, is no reader.
         scroll.contentView.scroll(to: .zero)
+        XCTAssertFalse(scroll.hasVerticalScroller)
+        scroll.scrollWheel(with: try wheel())
         XCTAssertTrue(scroll.hasVerticalScroller)
+        XCTAssertEqual(scroll.verticalScroller?.scrollerStyle, .overlay)
+    }
+
+    func testAReaderScrollingAnAnswerThatFitsNeverBringsTheScroller() throws {
+        let scroll = AnswerScrollView(frame: NSRect(x: 0, y: 0, width: 408, height: 100))
+        scroll.restingHeight = 100
+        scroll.show("Una línea\nY otra")
+        scroll.scrollWheel(with: try wheel())
+        XCTAssertFalse(scroll.hasVerticalScroller)
+    }
+
+    func testTheCardKeepsOverlayScrollersAndItsTextColumnWhateverTheSystemPrefers() {
+        let scroll = AnswerScrollView(frame: NSRect(x: 0, y: 0, width: 408, height: 100))
+        scroll.restingHeight = 100
+        scroll.show("Una línea\nY otra")
+        scroll.scrollerStyle = .legacy
+        XCTAssertEqual(scroll.scrollerStyle, .overlay)
+        NotificationCenter.default.post(name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
+        XCTAssertEqual(scroll.scrollerStyle, .overlay)
+        XCTAssertFalse(scroll.hasVerticalScroller)
+        // Even a classic scroller narrowing the clip view leaves the text its column.
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = false
+        scroll.verticalScroller?.scrollerStyle = .legacy
+        scroll.tile()
+        scroll.show("Una línea\nY otra más")
+        XCTAssertEqual(scroll.textView.frame.width, 408)
     }
 
     func testTheTailIsFollowedUntilTheReaderScrollsUpAndAgainOnceTheyReturn() {
@@ -185,6 +215,11 @@ final class AnswerScrollViewTests: XCTestCase {
         scroll.show(String(repeating: line, count: 16))
         XCTAssertEqual(offset(of: scroll), tail(of: scroll))
         XCTAssertGreaterThan(tail(of: scroll), 0)
+    }
+
+    private func wheel() throws -> NSEvent {
+        let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 30, wheel2: 0, wheel3: 0))
+        return try XCTUnwrap(NSEvent(cgEvent: event))
     }
 
     private func offset(of scroll: AnswerScrollView) -> CGFloat {

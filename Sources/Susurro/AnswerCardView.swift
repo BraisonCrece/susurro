@@ -281,10 +281,30 @@ final class AnswerScrollView: NSScrollView {
         contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(clipScrolled), name: NSView.boundsDidChangeNotification,
                                                object: contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(keepOverlayScrollers),
+                                               name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Overlay scrollers whatever the system prefers: a classic one, shown with a mouse
+    /// connected, would stand in the card and take its width from the text.
+    override var scrollerStyle: NSScroller.Style {
+        get { super.scrollerStyle }
+        set { super.scrollerStyle = .overlay }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if AnswerScroll.overflows(visible: visibleAtRest, content: textView.frame.height) {
+            hasVerticalScroller = true
+        }
+        super.scrollWheel(with: event)
+    }
+
+    @objc private func keepOverlayScrollers() {
+        scrollerStyle = .overlay
     }
 
     func show(_ markdown: String) {
@@ -323,10 +343,10 @@ final class AnswerScrollView: NSScrollView {
     }
 
     /// The text sits at the top of the clip view, as tall as its lines, whatever size the
-    /// empty text view started at.
+    /// empty text view started at, and as wide as the card's column whatever a scroller takes.
     private func settle() {
         guard let layout = textView.layoutManager, let container = textView.textContainer else { return }
-        textView.frame = NSRect(x: 0, y: 0, width: contentView.bounds.width, height: textView.frame.height)
+        textView.frame = NSRect(x: 0, y: 0, width: bounds.width, height: textView.frame.height)
         layout.ensureLayout(for: container)
         textView.frame.size.height = layout.usedRect(for: container).height
         if followsTail { scrollToTheTail() }
@@ -346,7 +366,6 @@ final class AnswerScrollView: NSScrollView {
         let offset = contentView.bounds.minY
         if !isFollowing, offset != readerOffset {
             followsTail = AnswerScroll.isAtTail(offset: offset, visible: visibleAtRest, content: textView.frame.height)
-            if AnswerScroll.overflows(visible: visibleAtRest, content: textView.frame.height) { hasVerticalScroller = true }
         }
         readerOffset = offset
         reportFades()
