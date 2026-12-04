@@ -61,6 +61,24 @@ for hands-free), and say an instruction (*"tradúcelo al inglés"*, *"hazlo más
 undoes it natively, and the result is also saved in **⌃⇧V**. Change or disable the shortcut
 in **Configuración…**.
 
+Nothing selected? Command Mode types something you saved instead. Add your details under
+**Mis datos** in **Configuración…**:
+- name and surnames, date of birth, nationality and ID number;
+- emails and phones;
+- addresses with your own names ("Mi casa", "Casa de mi madre", "Residencia fiscal");
+- any other datum.
+
+Add reusable texts, like your email signature or your calendar link, under **Fragmentos**.
+
+Then, with the cursor in any field and nothing selected, hold **⌥⇧Space** and say *"pon mi
+email del trabajo"*, *"la dirección de casa de mi madre"* or *"mi firma"*. The first email,
+phone or address in each list is the principal one, used when you don't say which.
+Addresses come out on one line in single-line fields and on several in text areas.
+
+The language model only sees the names of what you saved ("Email · Trabajo"), never the
+values. The values are kept in the macOS Keychain and pasted locally, marked so clipboard
+managers don't record them. Unlike dictations, they are not kept for ⌃⇧V.
+
 Lost a dictation because no text field had focus? Click into one and press **⌃⇧V**:
 Susurro pastes your last dictation there and leaves it on your clipboard, so you can paste
 it again anywhere. Before your first dictation the pill tells you there is nothing to
@@ -105,8 +123,10 @@ action as **Pegar último dictado**, next to **Copiar último dictado**.
 ## Configuration
 
 Open **Configuración…** from the menu bar icon (or ⌘,) to set your API key, the language
-and the models. Everything lives in `~/.config/susurro/config.json` (created on first
-launch), which you can also edit by hand — restart the app to pick up changes:
+and the models. Everything except **Mis datos** and **Fragmentos** lives in
+`~/.config/susurro/config.json` (created on first launch), which you can also edit by hand —
+restart the app to pick up changes. Those two are personal, so they are kept in a single
+Keychain item, «Susurro · Mis datos», and edited only from the settings window:
 
 ```json
 {
