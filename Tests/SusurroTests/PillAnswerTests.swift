@@ -103,9 +103,11 @@ final class AnswerTextViewTests: XCTestCase {
         view.onCopyAll = { copies += 1 }
         let copy = NSMenuItem(title: "Copiar", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         XCTAssertFalse(view.validateUserInterfaceItem(copy))
+        XCTAssertFalse(view.validateMenuItem(copy))
         view.string = "Hola"
         view.setSelectedRange(NSRange(location: 1, length: 0))
         XCTAssertTrue(view.validateUserInterfaceItem(copy))
+        XCTAssertTrue(view.validateMenuItem(copy))
         view.copy(nil)
         XCTAssertEqual(copies, 1)
     }
