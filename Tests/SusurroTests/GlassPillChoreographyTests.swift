@@ -125,6 +125,63 @@ final class PillChoreographyTests: XCTestCase {
     }
 }
 
+final class PillCardChoreographyTests: XCTestCase {
+    private let full = PillChoreography(reducesMotion: false)
+    private let reduced = PillChoreography(reducesMotion: true)
+    private let card = PillState.answering(CGSize(width: 300, height: 140))
+    private let taller = PillState.answering(CGSize(width: 440, height: 220))
+
+    func testTheCardOpensOutOfTheProcessingPillOnTheMockupsBeats() {
+        let beats = full.show(card, over: scene(.processing))
+        XCTAssertEqual(beats.map(\.scene), [scene(.processing, .leaving), scene(card, .forming), scene(card)])
+        XCTAssertEqual(beats.map(\.delay), [0, 0.08, 0.28])
+        XCTAssertEqual(beats.map(\.curve), [.spring(0.15), .spring(0.42), .spring(0.25)])
+    }
+
+    func testTheCardOpensOutOfAnyShownPillOnceItsInksHaveLeft() {
+        for from in [PillState.holding, .handsFree, .failed("Sin conexión")] {
+            XCTAssertEqual(full.show(card, over: scene(from)).map(\.scene), [scene(from, .leaving), scene(card, .forming), scene(card)], "\(from)")
+        }
+    }
+
+    func testACardOnAHiddenPillMaterializesThenShowsItsWords() {
+        let beats = full.show(card, over: nil)
+        XCTAssertEqual(beats.map(\.scene), [scene(card, .forming), scene(card)])
+        XCTAssertEqual(beats.first?.delay, 0)
+    }
+
+    func testANewSizeGrowsTheCardOnASpringKeepingWhatItShows() {
+        XCTAssertEqual(full.show(taller, over: scene(card)), [PillBeat(scene: scene(taller), curve: .spring(0.35))])
+        XCTAssertEqual(full.resize(scene(card, .forming), to: taller), PillBeat(scene: scene(taller, .forming), curve: .spring(0.35)))
+        XCTAssertEqual(full.resize(scene(card, .leaving), to: taller), PillBeat(scene: scene(taller), curve: .spring(0.35)))
+    }
+
+    func testClosingTakesTheWordsOffThenShrinksTheCardIntoTheProcessingPillThenDissolvesIt() {
+        let beats = full.hide(scene(card))
+        XCTAssertEqual(beats.map(\.scene), [scene(card, .leaving), scene(.processing, .leaving), nil])
+        XCTAssertEqual(beats.map(\.delay), [0, 0.06, 0.2])
+        XCTAssertEqual(beats.map(\.curve), [.spring(0.15), .spring(0.3), .easeOut(0.22)])
+        XCTAssertEqual(full.cancel(scene(card)), beats)
+    }
+
+    func testLeavingTheCardForAnotherStateClearsItsWordsBeforeTheGlassReshapes() {
+        for to in [PillState.holding, .processing] {
+            XCTAssertEqual(full.show(to, over: scene(card)).map(\.scene), [scene(card, .leaving), scene(to, .forming), scene(to)], "\(to)")
+        }
+    }
+
+    func testReducedMotionFadesTheCardInAndOutAndJumpsToEveryNewSize() {
+        let crossfade = PillCurve.easeInOut(0.15)
+        XCTAssertEqual(reduced.show(card, over: scene(.processing)), [PillBeat(scene: scene(card), curve: crossfade)])
+        XCTAssertEqual(reduced.show(taller, over: scene(card)), [PillBeat(scene: scene(taller), curve: .easeOut(0))])
+        XCTAssertEqual(reduced.hide(scene(card)), [PillBeat(scene: nil, curve: crossfade)])
+    }
+
+    private func scene(_ state: PillState, _ stage: PillScene.Stage = .shown) -> PillScene {
+        PillScene(state: state, stage: stage)
+    }
+}
+
 final class PillMotionPreferenceTests: XCTestCase {
     func testTheDemoCanReduceMotionWithoutTouchingTheSystemSetting() {
         XCTAssertTrue(PillMotionPreference.reduced.reducesMotion)

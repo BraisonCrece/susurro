@@ -427,6 +427,109 @@ final class PillLifecycleTests: XCTestCase {
     }
 }
 
+final class PillCardLifecycleTests: XCTestCase {
+    private let card = PillState.answering(CGSize(width: 260, height: 76))
+    private let taller = PillState.answering(CGSize(width: 440, height: 136))
+    private let tallest = PillState.answering(CGSize(width: 440, height: 360))
+
+    func testOpeningTheCardKeepsThePillOnItsScreenInFrontWithoutAnnouncingIt() {
+        var pill = StagedPill.showing(.processing)
+        pill.send(.show(card))
+        pill.wait(1)
+        XCTAssertEqual(pill.scene, PillScene(state: card))
+        XCTAssertEqual(pill.lifecycle.phase, .shown(card))
+        XCTAssertEqual(pill.placements, 1)
+        XCTAssertEqual(pill.announcements, [.processing])
+        XCTAssertTrue(pill.isOrderedIn)
+    }
+
+    func testANewSizeOnlyResizesTheOpenCard() {
+        var pill = StagedPill.showing(.processing)
+        pill.send(.show(card))
+        pill.wait(1)
+        XCTAssertEqual(pill.lifecycle.handle(.show(taller)), [.animate(PillScene(state: taller), .spring(0.35))])
+        XCTAssertEqual(pill.lifecycle.phase, .shown(taller))
+    }
+
+    func testASizeThatArrivesWhileTheCardOpensIsTheSizeItOpensTo() {
+        for moment in [0.0, 0.03, 0.1, 0.2, 0.3] {
+            var pill = StagedPill.showing(.processing)
+            pill.send(.show(card))
+            pill.wait(moment)
+            pill.send(.show(taller))
+            pill.send(.show(tallest))
+            let resized = pill.history.count
+            pill.wait(1)
+            XCTAssertEqual(pill.scene, PillScene(state: tallest), "resized \(moment) s into the opening")
+            XCTAssertFalse(pill.history[resized...].contains { $0?.state != tallest }, "resized \(moment) s into the opening")
+            XCTAssertEqual(pill.placements, 1)
+            XCTAssertEqual(pill.announcements, [.processing])
+        }
+    }
+
+    func testClosingTheCardOrdersThePanelOutOnceTheGlassIsGone() {
+        var pill = StagedPill.showing(.processing)
+        pill.send(.show(card))
+        pill.wait(1)
+        pill.send(.hide)
+        XCTAssertEqual(pill.scene, PillScene(state: card, stage: .leaving))
+        pill.wait(0.1)
+        XCTAssertEqual(pill.scene, PillScene(state: .processing, stage: .leaving))
+        pill.wait(2)
+        XCTAssertFalse(pill.isOrderedIn)
+        XCTAssertEqual(pill.orderOuts, 1)
+        XCTAssertEqual(pill.lifecycle.phase, .hidden)
+    }
+
+    func testEveryCloseAtAnyMomentOfTheOpeningEndsWithThePanelOrderedOutOnceAndNoCardLeft() {
+        for reducesMotion in [false, true] {
+            for exit in [PillLifecycle.Event.hide, .cancel] {
+                for moment in [0, 0.05, 0.1, 0.2, 0.3, 1] {
+                    var pill = StagedPill(reducesMotion: reducesMotion)
+                    pill.send(.show(.processing))
+                    pill.wait(1)
+                    pill.send(.show(card))
+                    pill.wait(moment)
+                    pill.send(exit)
+                    let closed = pill.history.count
+                    pill.wait(2)
+                    let run = "\(exit) \(moment) s into the opening, reducing motion: \(reducesMotion)"
+                    XCTAssertFalse(pill.isOrderedIn, run)
+                    XCTAssertEqual(pill.orderOuts, 1, run)
+                    XCTAssertEqual(pill.lifecycle.phase, .hidden, run)
+                    XCTAssertFalse(pill.history[closed...].contains { $0?.stage == .forming || $0?.stage == .shown }, run)
+                }
+            }
+        }
+    }
+
+    func testReaskingWhileTheClosedCardDissolvesIgnoresTheOldDissolvesReports() {
+        var pill = StagedPill.showing(.processing, removalLatency: 0.1)
+        pill.send(.show(card))
+        pill.wait(1)
+        pill.send(.hide)
+        pill.wait(0.25)
+        XCTAssertEqual(pill.lifecycle.phase, .dissolving)
+        pill.send(.show(taller))
+        pill.wait(2)
+        XCTAssertTrue(pill.isOrderedIn)
+        XCTAssertEqual(pill.orderOuts, 0)
+        XCTAssertEqual(pill.scene, PillScene(state: taller))
+    }
+
+    func testOnlyAShownCardTakesTheMouseAndTheKeyboard() {
+        var pill = StagedPill.showing(.processing)
+        XCTAssertFalse(pill.lifecycle.showsCard)
+        pill.send(.show(card))
+        XCTAssertTrue(pill.lifecycle.showsCard)
+        pill.wait(1)
+        pill.send(.hide)
+        XCTAssertFalse(pill.lifecycle.showsCard)
+        pill.wait(2)
+        XCTAssertFalse(pill.lifecycle.showsCard)
+    }
+}
+
 private struct StagedPill {
     private struct Wake {
         let at: TimeInterval
@@ -442,7 +545,10 @@ private struct StagedPill {
     private(set) var orderOuts = 0
     private(set) var dissolves = 0
     private(set) var rebuilds = 0
-    private(set) var scene: PillScene?
+    private(set) var scene: PillScene? {
+        didSet { history.append(scene) }
+    }
+    private(set) var history: [PillScene?] = []
     private(set) var announcements: [PillState] = []
     private let removalLatency: TimeInterval?
     private var wakes: [Wake] = []
