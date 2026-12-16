@@ -92,6 +92,47 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertNil(savedConfigs.last?.cleanupReasoningEffort)
     }
 
+    func testSettingsWindowConfiguresManagedNonFullScreenBehavior() {
+        let model = SettingsModel(
+            config: baseConfig,
+            vault: nil,
+            section: .models,
+            saveConfig: { _ in },
+            saveVault: { _ in },
+            loadVault: { nil }
+        )
+        let controller = SettingsWindowController()
+        let window = controller.makeWindow(for: model)
+        defer { window.close() }
+
+        let behavior = window.collectionBehavior
+        XCTAssertTrue(behavior.contains(.managed))
+        XCTAssertTrue(behavior.contains(.participatesInCycle))
+        XCTAssertTrue(behavior.contains(.fullScreenNone))
+        XCTAssertTrue(behavior.contains(.fullScreenDisallowsTiling))
+        XCTAssertFalse(behavior.contains(.fullScreenAuxiliary))
+        XCTAssertFalse(behavior.contains(.canJoinAllSpaces))
+        XCTAssertFalse(behavior.contains(.canJoinAllApplications))
+        XCTAssertFalse(behavior.contains(.moveToActiveSpace))
+    }
+
+    func testBringToFrontReturnsFalseWhenClosedAndAfterWindowCloses() {
+        let model = SettingsModel(
+            config: baseConfig,
+            vault: nil,
+            section: .general,
+            saveConfig: { _ in },
+            saveVault: { _ in },
+            loadVault: { nil }
+        )
+        let controller = SettingsWindowController()
+        XCTAssertFalse(controller.bringToFront(on: .models))
+
+        let window = controller.makeWindow(for: model)
+        window.close()
+        XCTAssertFalse(controller.bringToFront(on: .models))
+    }
+
     private func findPopUps(in view: NSView) -> [NSPopUpButton] {
         var found: [NSPopUpButton] = []
         if let popUp = view as? NSPopUpButton { found.append(popUp) }

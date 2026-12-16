@@ -11,14 +11,23 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
 
     private var window: NSWindow?
     private var model: SettingsModel?
+    private var pendingShow: Task<Void, Never>?
+    private var pendingSection: SettingsSection?
+    private var registeredWithActivation = false
 
     /// Brings the open window forward, on `section` when given; false when it is closed.
     func bringToFront(on section: SettingsSection?) -> Bool {
-        guard let window else { return false }
-        if let section { select(section) }
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        return true
+        if let window {
+            if let section { select(section) }
+            pendingShow?.cancel()
+            pendingShow = AppActivation.bringToFront(window)
+            return true
+        }
+        if pendingShow != nil {
+            if let section { pendingSection = section }
+            return true
+        }
+        return false
     }
 
     func open(on section: SettingsSection?, config: Config, vault: Vault?,
@@ -26,18 +35,27 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
               saveVault: @escaping (Vault) throws -> Void,
               loadVault: @escaping () -> Vault?) {
         guard !bringToFront(on: section) else { return }
-        let model = SettingsModel(config: config, vault: vault, section: section ?? .lastViewed(),
-                                  saveConfig: saveConfig, saveVault: saveVault, loadVault: loadVault)
-        let window = makeWindow(for: model)
-        if window.setFrameUsingName(Self.frameName) {
-            window.layoutIfNeeded()
-            fitToContent(window)
-        } else {
-            window.center()
+        pendingSection = section
+        let transitioning = AppActivation.windowWillOpen()
+        registeredWithActivation = true
+        pendingShow = Task { @MainActor [weak self] in
+            await AppActivation.waitUntilReady(transitioning: transitioning)
+            guard !Task.isCancelled, let self, self.window == nil else { return }
+
+            let targetSection = self.pendingSection ?? .lastViewed()
+            self.pendingSection = nil
+            let model = SettingsModel(config: config, vault: vault, section: targetSection,
+                                      saveConfig: saveConfig, saveVault: saveVault, loadVault: loadVault)
+            let window = self.makeWindow(for: model)
+            if window.setFrameUsingName(Self.frameName) {
+                window.layoutIfNeeded()
+                self.fitToContent(window)
+            } else {
+                window.center()
+            }
+            window.setFrameAutosaveName(Self.frameName)
+            await AppActivation.present(window)
         }
-        window.setFrameAutosaveName(Self.frameName)
-        AppActivation.windowDidOpen()
-        window.makeKeyAndOrderFront(nil)
     }
 
     /// Saves what is still waiting for a pause in the typing, before the app quits.
@@ -55,6 +73,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
 
         let window = NSWindow(contentViewController: content)
         window.styleMask = [.titled, .closable]
+        window.collectionBehavior = AppActivation.desktopWindowBehavior
         window.isReleasedWhenClosed = false
         window.delegate = self
 
@@ -95,10 +114,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     }
 
     func windowWillClose(_ notification: Notification) {
+        pendingShow?.cancel()
+        pendingShow = nil
+        pendingSection = nil
         flush()
         window = nil
         model = nil
-        AppActivation.windowDidClose()
+        if registeredWithActivation {
+            registeredWithActivation = false
+            AppActivation.windowDidClose()
+        }
     }
 
     // MARK: - NSToolbarDelegate

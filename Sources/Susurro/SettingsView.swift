@@ -295,7 +295,7 @@ struct PopUpPicker<Selection: Hashable>: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(selection: $selection) }
 
     func makeNSView(context: Context) -> NSPopUpButton {
-        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        let button = ActivatingPopUpButton(frame: .zero, pullsDown: false)
         button.isBordered = false
         button.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         button.setAccessibilityLabel(title)
@@ -347,6 +347,20 @@ struct PopUpPicker<Selection: Hashable>: NSViewRepresentable {
             else { return }
             selection.wrappedValue = value
         }
+    }
+}
+
+/// Ensures the app and window are active before opening the pop-up menu, so clicks while
+/// another app holds focus never drop the menu tracking loop.
+private final class ActivatingPopUpButton: NSPopUpButton {
+    override func mouseDown(with event: NSEvent) {
+        if !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        if let window, !window.isKeyWindow {
+            window.makeKeyAndOrderFront(nil)
+        }
+        super.mouseDown(with: event)
     }
 }
 
