@@ -17,7 +17,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         guard let window else { return false }
         if let section { select(section) }
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
         return true
     }
 
@@ -30,6 +30,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
                                   saveConfig: saveConfig, saveVault: saveVault, loadVault: loadVault)
         let window = makeWindow(for: model)
         if window.setFrameUsingName(Self.frameName) {
+            window.layoutIfNeeded()
             fitToContent(window)
         } else {
             window.center()
@@ -48,7 +49,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     /// Builds the window without showing it. The window takes the pane's height as the
     /// hosting controller reports it; panes taller than the screen allows scroll instead.
     func makeWindow(for model: SettingsModel, on screen: NSScreen? = NSScreen.main) -> NSWindow {
-        let maxPaneHeight = min(680, (screen?.visibleFrame.height ?? 900) - 160)
+        let maxPaneHeight = min(740, (screen?.visibleFrame.height ?? 900) - 140)
         let content = NSHostingController(rootView: SettingsView(model: model, maxPaneHeight: maxPaneHeight))
         content.sizingOptions = [.preferredContentSize]
 
