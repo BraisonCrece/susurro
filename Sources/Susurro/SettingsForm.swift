@@ -12,10 +12,25 @@ struct SettingsForm: Equatable {
     var pauseMediaWhileListening: Bool
     var dictionary: [String]
     var transcriptionModel: String
+    var cleanupPreset: CleanupPreset {
+        didSet {
+            guard cleanupPreset != oldValue, let target = cleanupPreset.configuration else { return }
+            cleanupProvider = target.provider
+            cleanupModel = target.model
+            cleanupReasoningEffort = target.reasoningEffort
+        }
+    }
     var cleanupProvider: LLMProvider {
-        didSet { cleanupModel = Self.model(cleanupModel, from: oldValue, to: cleanupProvider, \.defaultCleanupModel) }
+        didSet {
+            guard cleanupProvider != oldValue else { return }
+            let swapped = Self.model(cleanupModel, from: oldValue, to: cleanupProvider, \.defaultCleanupModel)
+            let replacedWithDefault = swapped != cleanupModel
+            cleanupModel = swapped
+            cleanupReasoningEffort = replacedWithDefault ? cleanupProvider.defaultCleanupReasoningEffort : nil
+        }
     }
     var cleanupModel: String
+    var cleanupReasoningEffort: ReasoningEffort?
     var commandProvider: LLMProvider {
         didSet { commandModel = Self.model(commandModel, from: oldValue, to: commandProvider, \.defaultCommandModel) }
     }
@@ -33,6 +48,10 @@ struct SettingsForm: Equatable {
         transcriptionModel = config.transcriptionModel
         cleanupProvider = config.cleanupProvider
         cleanupModel = config.cleanupModel
+        cleanupReasoningEffort = config.cleanupReasoningEffort
+        cleanupPreset = CleanupPreset.matching(provider: config.cleanupProvider,
+                                               model: config.cleanupModel,
+                                               reasoningEffort: config.cleanupReasoningEffort)
         commandProvider = config.commandProvider
         commandModel = config.commandModel
         maxCommandSelection = config.maxCommandSelectionCharacters
@@ -58,7 +77,11 @@ struct SettingsForm: Equatable {
         config.transcriptionModel = transcriptionModel.trimmed.nonEmpty ?? Config.defaultTranscriptionModel
         if cleanupProvider != .openRouter || config.hasOpenRouterKey {
             config.cleanupProvider = cleanupProvider
-            config.cleanupModel = cleanupModel.trimmed.nonEmpty ?? cleanupProvider.defaultCleanupModel
+            let trimmedModel = cleanupModel.trimmed
+            config.cleanupModel = trimmedModel.nonEmpty ?? cleanupProvider.defaultCleanupModel
+            config.cleanupReasoningEffort = trimmedModel.isEmpty
+                ? cleanupProvider.defaultCleanupReasoningEffort
+                : cleanupReasoningEffort
         }
         if commandProvider != .openRouter || config.hasOpenRouterKey {
             config.commandProvider = commandProvider

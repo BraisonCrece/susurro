@@ -76,7 +76,8 @@ struct GroqClient {
         return try await Transcription(verboseJSON: send(request, provider: .groq))
     }
 
-    func cleanup(transcript: String, provider: LLMProvider = .groq, model: String, context: String?,
+    func cleanup(transcript: String, provider: LLMProvider = .groq, model: String,
+                 reasoningEffort: ReasoningEffort? = nil, context: String?,
                  technical: Bool, layout: TextLayout, detectedLanguage: String?) async throws -> String {
         try await chat(
             provider: provider,
@@ -86,7 +87,8 @@ struct GroqClient {
             // Bare transcripts that read like requests ("escríbeme un resumen…") get
             // executed by the model instead of transcribed; the tags mark them as data.
             user: "<transcript>\n\(transcript)\n</transcript>",
-            model: model
+            model: model,
+            reasoningEffort: reasoningEffort
         )
     }
 
@@ -123,8 +125,12 @@ struct GroqClient {
     }
 
     func makeChatRequest(provider: LLMProvider, model: String, system: String, user: String,
-                         stream: Bool = false) throws -> URLRequest {
+                         stream: Bool = false, reasoningEffort: ReasoningEffort? = nil) throws -> URLRequest {
         var request = try makeRequest(provider: provider, path: "chat/completions", contentType: "application/json")
+        let openRouterReasoning = provider == .openRouter
+            ? reasoningEffort.map { ChatRequest.Reasoning(effort: $0.rawValue) }
+            : nil
+        let groqReasoningEffort = provider == .groq ? reasoningEffort?.rawValue : nil
         request.httpBody = try JSONEncoder().encode(ChatRequest(
             model: model,
             temperature: 0,
@@ -132,13 +138,17 @@ struct GroqClient {
             messages: [
                 .init(role: "system", content: system),
                 .init(role: "user", content: user),
-            ]
+            ],
+            reasoning: openRouterReasoning,
+            reasoningEffort: groqReasoningEffort
         ))
         return request
     }
 
-    private func chat(provider: LLMProvider, system: String, user: String, model: String) async throws -> String {
-        let request = try makeChatRequest(provider: provider, model: model, system: system, user: user)
+    private func chat(provider: LLMProvider, system: String, user: String, model: String,
+                      reasoningEffort: ReasoningEffort? = nil) async throws -> String {
+        let request = try makeChatRequest(provider: provider, model: model, system: system, user: user,
+                                          reasoningEffort: reasoningEffort)
         let data = try await send(request, provider: provider)
         guard let reply = try? JSONDecoder().decode(ChatResponse.self, from: data),
               let content = reply.choices.first?.message.content
@@ -182,11 +192,21 @@ struct GroqClient {
             let role: String
             let content: String
         }
+        struct Reasoning: Encodable {
+            let effort: String
+        }
 
         let model: String
         let temperature: Double
         let stream: Bool
         let messages: [Message]
+        let reasoning: Reasoning?
+        let reasoningEffort: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case model, temperature, stream, messages, reasoning
+            case reasoningEffort = "reasoning_effort"
+        }
     }
 
     private struct ChatResponse: Decodable {

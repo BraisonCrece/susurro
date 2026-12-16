@@ -75,7 +75,8 @@ final class SettingsFormTests: XCTestCase {
         let config = form.applied(to: saved)
         XCTAssertEqual(config.openRouterApiKey, "sk-or-key")
         XCTAssertEqual(config.cleanupProvider, .openRouter)
-        XCTAssertEqual(config.cleanupModel, Config.defaultOpenRouterModel)
+        XCTAssertEqual(config.cleanupModel, Config.defaultOpenRouterCleanupModel)
+        XCTAssertEqual(config.cleanupReasoningEffort, .minimal)
         XCTAssertEqual(config.commandProvider, .groq)
     }
 
@@ -103,7 +104,8 @@ final class SettingsFormTests: XCTestCase {
     func testSwitchingProviderSwapsADefaultModelForTheNewDefault() {
         var form = SettingsForm(saved)
         form.cleanupProvider = .openRouter
-        XCTAssertEqual(form.cleanupModel, Config.defaultOpenRouterModel)
+        XCTAssertEqual(form.cleanupModel, Config.defaultOpenRouterCleanupModel)
+        XCTAssertEqual(form.cleanupReasoningEffort, .minimal)
         form.commandModel = ""
         form.commandProvider = .openRouter
         XCTAssertEqual(form.commandModel, Config.defaultOpenRouterModel)
@@ -114,6 +116,49 @@ final class SettingsFormTests: XCTestCase {
         form.cleanupModel = "meta-llama/llama-4"
         form.cleanupProvider = .openRouter
         XCTAssertEqual(form.cleanupModel, "meta-llama/llama-4")
+        XCTAssertNil(form.cleanupReasoningEffort)
+    }
+
+    func testCleanupPresetSwitchesBetweenQwenGeminiAndCustom() {
+        var withOpenRouter = saved
+        withOpenRouter.openRouterApiKey = "sk-or-key"
+        var form = SettingsForm(withOpenRouter)
+        XCTAssertEqual(form.cleanupPreset, .qwenGroq)
+
+        let before = form
+        form.cleanupPreset = .geminiOpenRouter
+        XCTAssertFalse(form.differsOnlyInText(from: before))
+        let gemini = form.applied(to: withOpenRouter)
+        XCTAssertEqual(gemini.cleanupProvider, .openRouter)
+        XCTAssertEqual(gemini.cleanupModel, Config.defaultOpenRouterCleanupModel)
+        XCTAssertEqual(gemini.cleanupReasoningEffort, .minimal)
+        XCTAssertEqual(SettingsForm(gemini).cleanupPreset, .geminiOpenRouter)
+
+        form.cleanupPreset = .qwenGroq
+        let qwen = form.applied(to: gemini)
+        XCTAssertEqual(qwen.cleanupProvider, .groq)
+        XCTAssertEqual(qwen.cleanupModel, Config.defaultCleanupModel)
+        XCTAssertNil(qwen.cleanupReasoningEffort)
+
+        form.cleanupPreset = .custom
+        form.cleanupModel = "openai/gpt-oss-120b"
+        let custom = form.applied(to: qwen)
+        XCTAssertEqual(SettingsForm(custom).cleanupPreset, .custom)
+    }
+
+    func testGeminiPresetWaitsForOpenRouterKeyBeforeApplying() {
+        var form = SettingsForm(saved)
+        form.cleanupPreset = .geminiOpenRouter
+        let waiting = form.applied(to: saved)
+        XCTAssertEqual(waiting.cleanupProvider, .groq)
+        XCTAssertEqual(waiting.cleanupModel, saved.cleanupModel)
+        XCTAssertNil(waiting.cleanupReasoningEffort)
+
+        form.openRouterApiKey = "sk-or-key"
+        let ready = form.applied(to: saved)
+        XCTAssertEqual(ready.cleanupProvider, .openRouter)
+        XCTAssertEqual(ready.cleanupModel, Config.defaultOpenRouterCleanupModel)
+        XCTAssertEqual(ready.cleanupReasoningEffort, .minimal)
     }
 
     func testASelectionLimitBelowOneMeansNoLimit() {

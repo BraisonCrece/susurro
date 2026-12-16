@@ -83,6 +83,17 @@ struct GeneralSettings: View {
         }
         .formStyle(.grouped)
     }
+
+    private var cleanupFooter: String {
+        switch form.cleanupPreset {
+        case .qwenGroq:
+            "Limpia y puntúa lo que dictas. Qwen 3.8 en Groq responde en ~0,3 s."
+        case .geminiOpenRouter:
+            "Limpia y puntúa lo que dictas. Gemini 3.8 Flash en OpenRouter (razonamiento mínimo) es más preciso en autocorrecciones (~1,6 s)."
+        case .custom:
+            "Limpia y puntúa lo que dictas."
+        }
+    }
 }
 
 private struct LanguagesSection: View {
@@ -207,15 +218,30 @@ struct ModelsSettings: View {
             }
 
             Section {
-                ProviderPicker(provider: $form.cleanupProvider)
-                TextField("Modelo", text: $form.cleanupModel, prompt: Text(form.cleanupProvider.defaultCleanupModel))
+                Picker("Perfil", selection: $form.cleanupPreset) {
+                    Text(CleanupPreset.qwenGroq.title).tag(CleanupPreset.qwenGroq)
+                    Text(CleanupPreset.geminiOpenRouter.title).tag(CleanupPreset.geminiOpenRouter)
+                    Divider()
+                    Text(CleanupPreset.custom.title).tag(CleanupPreset.custom)
+                }
+                if form.cleanupPreset == .custom {
+                    ProviderPicker(provider: $form.cleanupProvider)
+                    TextField("Modelo", text: $form.cleanupModel, prompt: Text(form.cleanupProvider.defaultCleanupModel))
+                    Picker("Razonamiento", selection: $form.cleanupReasoningEffort) {
+                        Text("Por defecto del modelo").tag(ReasoningEffort?.none)
+                        Text("Mínimo").tag(ReasoningEffort?.some(.minimal))
+                        Text("Bajo").tag(ReasoningEffort?.some(.low))
+                        Text("Medio").tag(ReasoningEffort?.some(.medium))
+                        Text("Alto").tag(ReasoningEffort?.some(.high))
+                    }
+                }
                 if form.cleanupProvider == .openRouter, !applied.hasOpenRouterKey {
                     MissingOpenRouterKey(inUse: applied.cleanupProvider)
                 }
             } header: {
                 Text("Refinado del dictado")
             } footer: {
-                Text("Limpia y puntúa lo que dictas.")
+                Text(cleanupFooter)
             }
 
             Section {
@@ -233,6 +259,17 @@ struct ModelsSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var cleanupFooter: String {
+        switch form.cleanupPreset {
+        case .qwenGroq:
+            "Limpia y puntúa lo que dictas. Qwen 3.8 en Groq responde en ~0,3 s."
+        case .geminiOpenRouter:
+            "Limpia y puntúa lo que dictas. Gemini 3.8 Flash en OpenRouter (razonamiento mínimo) es más preciso en autocorrecciones (~1,6 s)."
+        case .custom:
+            "Limpia y puntúa lo que dictas."
+        }
     }
 }
 

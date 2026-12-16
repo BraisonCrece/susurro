@@ -221,12 +221,14 @@ final class CommandModeTests: XCTestCase {
         // Configure independent custom OpenRouter models for both cleanup and command mode.
         config.cleanupProvider = .openRouter
         config.cleanupModel = "deepseek/deepseek-v4.1-flash-1017"
+        config.cleanupReasoningEffort = .minimal
         config.commandModel = "openai/gpt-6-luna"
         try config.save()
 
         let reloadedCustom = Config.load()
         XCTAssertEqual(reloadedCustom.cleanupProvider, .openRouter)
         XCTAssertEqual(reloadedCustom.cleanupModel, "deepseek/deepseek-v4.1-flash-1017")
+        XCTAssertEqual(reloadedCustom.cleanupReasoningEffort, .minimal)
         XCTAssertEqual(reloadedCustom.commandProvider, .openRouter)
         XCTAssertEqual(reloadedCustom.commandModel, "openai/gpt-6-luna")
     }
@@ -271,6 +273,31 @@ final class CommandModeTests: XCTestCase {
         let body = try XCTUnwrap(openRouterRequest.httpBody)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertEqual(json["model"] as? String, "anthropic/claude-haiku-5.5")
+        XCTAssertNil(json["reasoning"])
+        XCTAssertNil(json["reasoning_effort"])
+
+        let openRouterMinimal = try clientWithOR.makeChatRequest(
+            provider: .openRouter,
+            model: "google/gemini-3.8-flash:nitro",
+            system: "sys",
+            user: "usr",
+            reasoningEffort: .minimal
+        )
+        let orJson = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(openRouterMinimal.httpBody)) as? [String: Any])
+        let reasoning = try XCTUnwrap(orJson["reasoning"] as? [String: String])
+        XCTAssertEqual(reasoning["effort"], "minimal")
+        XCTAssertNil(orJson["reasoning_effort"])
+
+        let groqLow = try clientWithOR.makeChatRequest(
+            provider: .groq,
+            model: "openai/gpt-oss-120b",
+            system: "sys",
+            user: "usr",
+            reasoningEffort: .low
+        )
+        let groqJson = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(groqLow.httpBody)) as? [String: Any])
+        XCTAssertEqual(groqJson["reasoning_effort"] as? String, "low")
+        XCTAssertNil(groqJson["reasoning"])
     }
 
     // MARK: - Gesture & Session in command mode

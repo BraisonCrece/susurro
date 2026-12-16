@@ -5,7 +5,7 @@ processing in the cloud via Groq. Native menu bar app, no local compute.
 
 **Flow:** hold ⌥ (right Option) and speak → on release, the audio goes to Groq Whisper
 (`whisper-large-v3`) → the raw transcript goes through an LLM
-(`openai/gpt-oss-120b`) that removes filler words, applies self-corrections and fixes
+(`qwen/qwen3.8-27b`) that removes filler words, applies self-corrections and fixes
 punctuation → the clean text is pasted wherever your cursor is, and your clipboard is
 restored.
 
@@ -150,12 +150,14 @@ window:
 {
   "groqApiKey": "gsk_...",
   "transcriptionModel": "whisper-large-v3",
-  "cleanupModel": "openai/gpt-oss-120b",
+  "cleanupModel": "qwen/qwen3.8-27b",
   "languages": ["es", "gl", "en"]
 }
 ```
 
-Optional keys: `systemPrompt` to customize the cleanup rules (JSON only), `languages` (ISO
+Optional keys: `systemPrompt` to customize the cleanup rules (JSON only), `cleanupReasoningEffort`
+(`minimal`, `low`, `medium`, `high` — omitted by default; set to `minimal` by the Gemini 3.8 Flash
+preset in **Ajustes › Modelos**), `languages` (ISO
 codes in order of preference; empty = pure auto-detection; the legacy `language` key is
 still read), `dictionary` (array of terms for the personal dictionary), `corrections`
 (object mapping habitual mishearings to their exact spelling, e.g. `{"clod": "Claude"}` —

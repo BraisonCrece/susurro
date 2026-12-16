@@ -54,9 +54,10 @@ struct DictationPipeline {
         // is delivered as-is — the words are the user's, the polish is optional.
         do {
             let clean = try await withFallback(provider: config.cleanupProvider, model: config.cleanupModel) { model in
-                try await client.cleanup(transcript: raw, provider: config.cleanupProvider, model: model,
-                                         context: context, technical: technical, layout: layout,
-                                         detectedLanguage: detectedLanguage)
+                let effort = model == config.cleanupModel ? config.cleanupReasoningEffort : nil
+                return try await client.cleanup(transcript: raw, provider: config.cleanupProvider, model: model,
+                                                reasoningEffort: effort, context: context, technical: technical,
+                                                layout: layout, detectedLanguage: detectedLanguage)
             }
             .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !clean.isEmpty else { throw EmptyRefinement() }

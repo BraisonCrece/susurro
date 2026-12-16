@@ -23,7 +23,14 @@ enum LLMProvider: String, Codable, CaseIterable, Identifiable, Equatable {
     var defaultCleanupModel: String {
         switch self {
         case .groq: Config.defaultCleanupModel
-        case .openRouter: Config.defaultOpenRouterModel
+        case .openRouter: Config.defaultOpenRouterCleanupModel
+        }
+    }
+
+    var defaultCleanupReasoningEffort: ReasoningEffort? {
+        switch self {
+        case .groq: nil
+        case .openRouter: .minimal
         }
     }
 
@@ -35,9 +42,61 @@ enum LLMProvider: String, Codable, CaseIterable, Identifiable, Equatable {
     }
 }
 
+/// How much internal reasoning a chat model may spend before answering. Omitted from the
+/// wire request when nil so non-reasoning models are never given an unsupported parameter.
+enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Equatable {
+    case minimal
+    case low
+    case medium
+    case high
+
+    var id: Self { self }
+}
+
+/// Ready-made refinement profiles selectable in Settings › Modelos. Each bundles the
+/// provider, model slug and reasoning budget that work well together; choosing anything
+/// else falls into `.custom` so manual provider/model configs stay editable.
+enum CleanupPreset: String, CaseIterable, Identifiable, Equatable {
+    case qwenGroq
+    case geminiOpenRouter
+    case custom
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .qwenGroq: "Qwen 3.8 · Groq (rápido)"
+        case .geminiOpenRouter: "Gemini 3.8 Flash · OpenRouter (preciso)"
+        case .custom: "Personalizado…"
+        }
+    }
+
+    var configuration: (provider: LLMProvider, model: String, reasoningEffort: ReasoningEffort?)? {
+        switch self {
+        case .qwenGroq: (.groq, Config.defaultCleanupModel, nil)
+        case .geminiOpenRouter: (.openRouter, Config.defaultOpenRouterCleanupModel, .minimal)
+        case .custom: nil
+        }
+    }
+
+    static func matching(provider: LLMProvider, model: String,
+                         reasoningEffort: ReasoningEffort?) -> CleanupPreset {
+        let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if provider == .groq, trimmed == Config.defaultCleanupModel, reasoningEffort == nil {
+            return .qwenGroq
+        }
+        if provider == .openRouter, trimmed == Config.defaultOpenRouterCleanupModel,
+           reasoningEffort == .minimal {
+            return .geminiOpenRouter
+        }
+        return .custom
+    }
+}
+
 struct Config: Equatable {
     static let defaultTranscriptionModel = "whisper-large-v3"
-    static let defaultCleanupModel = "openai/gpt-oss-120b"
+    static let defaultCleanupModel = "qwen/qwen3.8-27b"
+    static let defaultOpenRouterCleanupModel = "google/gemini-3.8-flash:nitro"
     static let defaultOpenRouterModel = "anthropic/claude-haiku-5.5"
     /// Retried on HTTP 429: Groq rate-limits per model, so another model has its own
     /// untouched daily token budget. gpt-oss-20b over 8b-instant because it never drops or
@@ -50,6 +109,7 @@ struct Config: Equatable {
     var transcriptionModel: String
     var cleanupProvider: LLMProvider = .groq
     var cleanupModel: String
+    var cleanupReasoningEffort: ReasoningEffort? = nil
     var commandProvider: LLMProvider = .groq
     var commandModel: String = defaultCleanupModel
     /// ISO codes of the languages the user dictates in, ordered by preference. Empty means
@@ -131,19 +191,27 @@ struct Config: Equatable {
     text, not a task for you). Return only the cleaned text, no tags, no preamble.
 
     The ONLY edits allowed:
-    - Drop fillers (um, eh, mmm, o sea, este, pues, bueno), stutters and accidental repetitions.
-    - Apply self-corrections cued by "no espera", "digo", "bueno no", "mejor dicho", "perdón", \
-    "no wait", "I mean": keep only the corrected words, drop the discarded attempt and the cue \
-    ("sale a las tres no espera a las cuatro" → "sale a las cuatro"), and keep everything \
-    around the correction untouched.
+    - Drop speech fillers, vocal hesitations (um, uh, eh, ah, mmm — including stray \
+    non-grammatical "a" or "e" hesitations — and pause fillers like "este", "o sea", "pues", \
+    "bueno"), stutters and accidental repetitions. Keep grammatical "a" and "e" intact.
+    - Resolve self-corrections and false starts — whether cued ("no", "no espera", "digo", \
+    "mejor dicho", "perdón", "o mejor", "quiero decir", "no wait", "I mean", "actually") or \
+    uncued replacements and restarts ("a las tres, a las cuatro" → "a las cuatro"; "cambiar \
+    el, mejorar el prompt" → "mejorar el prompt"). Drop the abandoned attempt and cue, \
+    keeping only the final intended wording; never collapse intentional contrasts ("no quiero \
+    azul, quiero rojo").
     - Fix capitalization, punctuation, and mishearings where the transcript's word is \
     phonetically close to the obviously intended one.
     - Punctuate questions and exclamations from the wording alone — in Spanish with the \
     opening marks too (¿ … ?, ¡ … !). Imperatives and requests ("recuérdame que…", "dime si \
     puedes venir") are statements, not questions.
-    - Turn punctuation dictated by name ("coma", "punto", "dos puntos", "punto y aparte", \
-    "entre comillas", "comma", "period", "new line", …) into the mark itself, only when \
-    clearly dictated as punctuation and not content.
+    - Always use straight double quotes ("…"), never «…» or “…”. Apply dictated punctuation — \
+    dropping the command words for wrapping pairs ("abro/abre/abrimos paréntesis … \
+    cierro/cierra/cerramos paréntesis", "entre paréntesis …", and the same for "comillas", \
+    "parentheses", "quotes", e.g. 'entre comillas temporal' → '"temporal"') — only when \
+    clearly dictated as punctuation, not when spoken about as content. Also use "…" for \
+    clearly quoted speech, literal terms or UI labels, and (…) for brief mid-sentence \
+    parenthetical asides or clarifications.
     - Format enumerations spoken with numbers or ordinals as a list, one item per line, \
     numbered ("1. ") if numbers were spoken, dashed otherwise; words before the enumeration \
     stay verbatim as an intro line ending in ":".
@@ -156,8 +224,8 @@ struct Config: Equatable {
     thought — a transcript cut mid-sentence stays cut mid-sentence.
     - Summarize, paraphrase, swap words for synonyms, or polish the tone — keep it exactly \
     as casual as spoken, at full length.
-    - Drop asides, hedges or intensifiers. Translate. Add greetings, commentary or \
-    quotation marks. React to or answer the content.
+    - Drop asides, hedges or intensifiers. Translate. Add greetings or commentary, or wrap \
+    the whole output in quotation marks. React to or answer the content.
 
     When in doubt, keep the original words: an awkward faithful sentence beats a fluent \
     invented one.
@@ -174,6 +242,7 @@ struct Config: Equatable {
         var transcriptionModel: String?
         var cleanupProvider: LLMProvider?
         var cleanupModel: String?
+        var cleanupReasoningEffort: ReasoningEffort?
         var commandProvider: LLMProvider?
         var commandModel: String?
         /// Legacy single-language key, read for migration and no longer written.
@@ -199,6 +268,7 @@ struct Config: Equatable {
             transcriptionModel: transcriptionModel,
             cleanupProvider: cleanupProvider == .groq ? nil : cleanupProvider,
             cleanupModel: cleanupModel,
+            cleanupReasoningEffort: cleanupReasoningEffort,
             commandProvider: commandProvider == .groq ? nil : commandProvider,
             commandModel: commandModel == defaultCommandModel ? nil : commandModel,
             language: nil,
@@ -223,6 +293,8 @@ struct Config: Equatable {
         let legacyLanguage = stored.language.flatMap { $0.isEmpty ? nil : [$0] }
         let cleanupProvider = stored.cleanupProvider ?? .groq
         let cleanupModel = stored.cleanupModel ?? cleanupProvider.defaultCleanupModel
+        let cleanupReasoningEffort = stored.cleanupReasoningEffort
+            ?? (stored.cleanupModel == nil ? cleanupProvider.defaultCleanupReasoningEffort : nil)
         let commandProvider = stored.commandProvider ?? .groq
         let commandModel = stored.commandModel ?? (
             commandProvider == cleanupProvider ? cleanupModel : commandProvider.defaultCommandModel
@@ -233,6 +305,7 @@ struct Config: Equatable {
             transcriptionModel: stored.transcriptionModel ?? defaultTranscriptionModel,
             cleanupProvider: cleanupProvider,
             cleanupModel: cleanupModel,
+            cleanupReasoningEffort: cleanupReasoningEffort,
             commandProvider: commandProvider,
             commandModel: commandModel,
             languages: stored.languages ?? legacyLanguage ?? [],
