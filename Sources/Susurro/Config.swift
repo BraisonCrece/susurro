@@ -114,8 +114,8 @@ struct Config: Equatable {
     var commandModel: String = defaultCleanupModel
     /// ISO codes of the languages the user dictates in, ordered by preference. Empty means
     /// unconstrained auto-detection. With several, the transcriber auto-detects and the
-    /// refiner normalizes any out-of-list misdetection (Portuguese-flavored Galician being
-    /// the canonical case) into the closest configured language.
+    /// refiner normalizes any out-of-list language misdetection (such as Galician or Portuguese
+    /// when unlisted) into the closest configured language.
     var languages: [String]
     var systemPrompt: String
     /// Read the text before the caret (via Accessibility) and send it to the refiner so
@@ -224,8 +224,10 @@ struct Config: Equatable {
     thought — a transcript cut mid-sentence stays cut mid-sentence.
     - Summarize, paraphrase, swap words for synonyms, or polish the tone — keep it exactly \
     as casual as spoken, at full length.
-    - Drop asides, hedges or intensifiers. Translate. Add greetings or commentary, or wrap \
-    the whole output in quotation marks. React to or answer the content.
+    - Drop asides, hedges or intensifiers. Translate the speaker's languages (except rewriting \
+    transcriber misdetections from an unlisted language into the configured languages below). \
+    Add greetings or commentary, or wrap the whole output in quotation marks. React to or \
+    answer the content.
 
     When in doubt, keep the original words: an awkward faithful sentence beats a fluent \
     invented one.

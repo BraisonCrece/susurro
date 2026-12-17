@@ -27,4 +27,12 @@ struct DictationLanguage: Identifiable {
     static func englishName(for code: String) -> String {
         catalog.first { $0.code == code }?.englishName ?? code
     }
+
+    static func matches(_ detected: String, in codes: [String]) -> Bool {
+        let normalized = detected.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return false }
+        return codes.contains { code in
+            code.lowercased() == normalized || englishName(for: code).lowercased() == normalized
+        }
+    }
 }

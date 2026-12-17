@@ -25,22 +25,66 @@ enum PromptBuilder {
     }
 
     private static func languagesBlock(_ codes: [String], detected: String?) -> String {
-        let names = codes.map(DictationLanguage.englishName(for:)).joined(separator: ", ")
-        var block = """
-        The speaker dictates only in: \(names). Mixing them mid-dictation is normal and a \
-        word in any of them stays exactly as spoken, never translated into a sibling \
-        configured language ("mañá pola tarde" inside a Spanish sentence stays as is). Only \
-        spellings from OUTSIDE the list — typically Galician written with Portuguese \
-        orthography — get respelled into the closest configured language ("tínhamos, uma" → \
-        "tiñamos, unha"), never dropping or reordering words.
-        """
-        if let detected, !detected.isEmpty {
-            block += """
-            \nThe transcriber labeled this transcript "\(detected)"; labels are unreliable \
-            for close languages, trust the words themselves.
+        let englishNames = codes.map(DictationLanguage.englishName(for:))
+        let names = englishNames.joined(separator: ", ")
+        let anyOfNames = list(englishNames, conjunction: "or")
+        let betweenNames = list(englishNames, conjunction: "and")
+
+        var block: String
+        if codes.count == 1, let only = englishNames.first {
+            block = """
+            Output language: \(only) only. Every word in your output must be in \(only) (aside from \
+            natural loanwords, names, or technical terms) — NEVER output any other language. If the \
+            transcriber misdetected a close language and emitted words, grammar, or spellings from \
+            another language, rewrite those parts into natural \(only), preserving the speaker's \
+            meaning and word order without dropping or adding content.
+            """
+        } else {
+            block = """
+            Allowed output languages (in order of preference): \(names). Every word in your output \
+            must be in \(anyOfNames) — NEVER output any other language.
+            - Code-switching between \(betweenNames) mid-sentence is intentional: keep every word or \
+            phrase already in \(anyOfNames) untouched in its original language (NEVER translate \
+            between \(betweenNames)).
+            - Only words, grammar, or spellings from a language NOT in \(names) are transcriber \
+            errors: rewrite ONLY those unlisted-language parts into the closest language in \(names) \
+            (using the list order on ties), leaving every word or phrase already in \(anyOfNames) \
+            completely untouched. Never drop, add, or reorder content.
             """
         }
+        if let trimmed = detected?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+            if DictationLanguage.matches(trimmed, in: codes) {
+                block += """
+                \nThe transcriber labeled this transcript "\(trimmed)". Labels can be unreliable on short \
+                or mixed speech: keep every phrase already in \(anyOfNames) untouched, and still rewrite \
+                any stray words or spellings from unlisted languages into the closest allowed language \
+                (\(anyOfNames)).
+                """
+            } else if codes.count == 1, let only = englishNames.first {
+                block += """
+                \nWarning: the transcriber detected "\(trimmed)", which is NOT allowed (allowed: \(only)). \
+                Do NOT output \(trimmed). Rewrite the \(trimmed) words, grammar, or spellings into \
+                natural \(only).
+                """
+            } else {
+                block += """
+                \nWarning: the transcriber detected "\(trimmed)", which is NOT allowed (allowed: \(names)). \
+                Do NOT output \(trimmed). Rewrite ONLY the \(trimmed) words, grammar, or spellings into \
+                the closest allowed language (\(anyOfNames)), and do NOT translate any phrase already in \
+                \(anyOfNames).
+                """
+            }
+        }
         return block
+    }
+
+    private static func list(_ items: [String], conjunction: String) -> String {
+        switch items.count {
+        case 0: return ""
+        case 1: return items[0]
+        case 2: return "\(items[0]) \(conjunction) \(items[1])"
+        default: return "\(items.dropLast().joined(separator: ", ")), \(conjunction) \(items.last!)"
+        }
     }
 
     static let paragraphsBlock = """

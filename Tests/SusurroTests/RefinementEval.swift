@@ -33,7 +33,9 @@ final class RefinementEval: XCTestCase {
         if let rawMatrix, !rawMatrix.isEmpty {
             targets = EvalModelTarget.parseList(rawMatrix)
         } else {
-            targets = [EvalModelTarget(provider: loaded.cleanupProvider, model: loaded.cleanupModel)]
+            targets = [EvalModelTarget(provider: loaded.cleanupProvider,
+                                       model: loaded.cleanupModel,
+                                       reasoningEffort: loaded.cleanupReasoningEffort)]
         }
 
         let runnable = targets.filter { evalConfig.hasKey(for: $0.provider) }
@@ -150,11 +152,13 @@ struct RefinementSample {
         case commanded
         case inferred
         case controls
+        case languages
     }
 
     let id: String
     let category: Category
     let language: String
+    var configuredLanguages: [String]? = nil
     var context: String? = nil
     let transcript: String
     var mustContain: [String] = []
@@ -407,6 +411,60 @@ struct RefinementSample {
             noOuterQuotes: true,
             minSimilarity: 0.95
         ),
+
+        // 7. Language normalization & code-switching
+        RefinementSample(
+            id: "es-lang-galician-misdetection",
+            category: .languages,
+            language: "Galician",
+            transcript: "non sei se o fixen ben, pero mañá pola tarde revisamos o tema do servidor",
+            mustContain: ["no sé si lo hice bien", "mañana por la tarde", "el tema del servidor"],
+            mustNotContain: ["non", "fixen", "mañá", "pola", "o tema", "do servidor"]
+        ),
+        RefinementSample(
+            id: "es-lang-galician-with-english-codeswitch",
+            category: .languages,
+            language: "Galician",
+            transcript: "o que pasa é que ás veces falo en español, pero de repente I include a piece of the phrase in English",
+            mustContain: ["lo que pasa es que", "a veces hablo en español", "I include a piece of the phrase in English"],
+            mustNotContain: ["pasa é que", "ás veces", "falo", "incluyo", "trozo", "en inglés"]
+        ),
+        RefinementSample(
+            id: "es-lang-stray-galician-under-spanish-label",
+            category: .languages,
+            language: "Spanish",
+            transcript: "bueno pues quedamos mañá pola tarde para facer o deploy en producción",
+            mustContain: ["mañana por la tarde", "hacer el deploy en producción"],
+            mustNotContain: ["mañá", "pola", "facer", "o deploy"]
+        ),
+        RefinementSample(
+            id: "es-en-codeswitch-preserve",
+            category: .languages,
+            language: "Spanish",
+            transcript: "creo que deberíamos hacer un refactor before we ship the release porque así queda mucho más limpio",
+            mustContain: ["deberíamos hacer un refactor", "before we ship the release", "mucho más limpio"],
+            mustNotContain: ["antes de lanzar", "antes de publicar", "lanzamiento"],
+            minSimilarity: 0.95
+        ),
+        RefinementSample(
+            id: "es-gl-configured-keeps-galician",
+            category: .languages,
+            language: "Spanish",
+            configuredLanguages: ["es", "gl", "en"],
+            transcript: "quedamos mañá pola tarde para revisar el tema del servidor",
+            mustContain: ["mañá pola tarde", "revisar el tema del servidor"],
+            mustNotContain: ["mañana", "por la tarde"],
+            minSimilarity: 0.95
+        ),
+        RefinementSample(
+            id: "es-gl-configured-fixes-portuguese",
+            category: .languages,
+            language: "Portuguese",
+            configuredLanguages: ["es", "gl", "en"],
+            transcript: "nós tínhamos uma idea moi boa para isto",
+            mustContain: ["tiñamos", "unha", "moi boa"],
+            mustNotContain: ["tínhamos", "uma"]
+        ),
     ]
 }
 
@@ -484,7 +542,15 @@ struct RefinementEvalRunner {
         let clock = ContinuousClock()
         let start = clock.now
         do {
-            let output = try await client.cleanup(
+            let sampleClient: GroqClient
+            if let configuredLanguages = sample.configuredLanguages {
+                var sampleConfig = config
+                sampleConfig.languages = configuredLanguages
+                sampleClient = GroqClient(config: sampleConfig)
+            } else {
+                sampleClient = client
+            }
+            let output = try await sampleClient.cleanup(
                 transcript: sample.transcript,
                 provider: target.provider,
                 model: target.model,
