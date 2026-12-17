@@ -118,6 +118,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         pendingShow = nil
         pendingSection = nil
         flush()
+        model?.cancelBackgroundWork()
         window = nil
         model = nil
         if registeredWithActivation {

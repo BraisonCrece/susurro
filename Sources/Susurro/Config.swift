@@ -3,6 +3,7 @@ import Foundation
 enum LLMProvider: String, Codable, CaseIterable, Identifiable, Equatable {
     case groq
     case openRouter = "openrouter"
+    case claudeCode = "claude-code"
 
     var id: Self { self }
 
@@ -10,6 +11,7 @@ enum LLMProvider: String, Codable, CaseIterable, Identifiable, Equatable {
         switch self {
         case .groq: "Groq"
         case .openRouter: "OpenRouter"
+        case .claudeCode: "Claude Code"
         }
     }
 
@@ -17,6 +19,7 @@ enum LLMProvider: String, Codable, CaseIterable, Identifiable, Equatable {
         switch self {
         case .groq: "https://api.groq.com/openai/v1"
         case .openRouter: "https://openrouter.ai/api/v1"
+        case .claudeCode: ""
         }
     }
 
@@ -24,6 +27,7 @@ enum LLMProvider: String, Codable, CaseIterable, Identifiable, Equatable {
         switch self {
         case .groq: Config.defaultCleanupModel
         case .openRouter: Config.defaultOpenRouterCleanupModel
+        case .claudeCode: Config.defaultClaudeCodeCleanupModel
         }
     }
 
@@ -31,26 +35,109 @@ enum LLMProvider: String, Codable, CaseIterable, Identifiable, Equatable {
         switch self {
         case .groq: nil
         case .openRouter: .minimal
+        case .claudeCode: nil
         }
+    }
+
+    struct ModelOption: Equatable, Identifiable, Sendable {
+        let slug: String
+        let title: String
+        var id: String { slug }
     }
 
     var defaultCommandModel: String {
         switch self {
         case .groq: Config.defaultCleanupModel
         case .openRouter: Config.defaultOpenRouterModel
+        case .claudeCode: Config.defaultClaudeCodeCommandModel
         }
     }
+
+    var defaultCommandReasoningEffort: ReasoningEffort? {
+        nil
+    }
+
+    var curatedModels: [ModelOption] {
+        switch self {
+        case .groq:
+            [
+                ModelOption(slug: Config.defaultCleanupModel, title: "Qwen 3.8 27B"),
+                ModelOption(slug: "openai/gpt-oss-120b", title: "GPT-OSS 120B"),
+                ModelOption(slug: Config.fallbackCleanupModel, title: "GPT-OSS 20B"),
+            ]
+        case .openRouter:
+            [
+                ModelOption(slug: Config.defaultOpenRouterCleanupModel, title: "Gemini 3.8 Flash · Nitro"),
+                ModelOption(slug: "google/gemini-4-hydrogen", title: "Gemini 4 Hydrogen"),
+                ModelOption(slug: "google/gemini-4-neon", title: "Gemini 4 Neon"),
+                ModelOption(slug: Config.defaultOpenRouterModel, title: "Claude Haiku 5.5"),
+                ModelOption(slug: "anthropic/claude-sonnet-5.5", title: "Claude Sonnet 5.5"),
+                ModelOption(slug: "anthropic/claude-opus-5.5", title: "Claude Opus 5.5"),
+                ModelOption(slug: "openai/gpt-6-luna", title: "GPT-6 Luna"),
+                ModelOption(slug: "openai/gpt-6.3-astra", title: "GPT-6.3 Astra"),
+            ]
+        case .claudeCode:
+            [
+                ModelOption(slug: "haiku", title: "Claude Haiku"),
+                ModelOption(slug: "sonnet", title: "Claude Sonnet"),
+                ModelOption(slug: "opus", title: "Claude Opus"),
+                ModelOption(slug: "fable", title: "Claude Fable"),
+            ]
+        }
+    }
+
+    var supportedEfforts: [ReasoningEffort] {
+        switch self {
+        case .groq:
+            [.minimal, .low, .medium, .high]
+        case .openRouter:
+            [.minimal, .low, .medium, .high, .xhigh]
+        case .claudeCode:
+            [.low, .medium, .high, .xhigh, .max]
+        }
+    }
+
+    func containsCuratedModel(_ slug: String) -> Bool {
+        curatedModels.contains { $0.slug == slug }
+    }
+
+    func supportsEffort(_ effort: ReasoningEffort?) -> Bool {
+        guard let effort else { return true }
+        return supportedEfforts.contains(effort)
+    }
+}
+
+/// Permission mode passed to `claude -p --permission-mode` in Command Mode.
+enum ClaudePermissionMode: String, Codable, CaseIterable, Identifiable, Equatable, Sendable {
+    case bypassPermissions
+    case dontAsk
+    case `default`
+
+    var id: Self { self }
 }
 
 /// How much internal reasoning a chat model may spend before answering. Omitted from the
 /// wire request when nil so non-reasoning models are never given an unsupported parameter.
-enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Equatable {
+enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Equatable, Sendable {
     case minimal
     case low
     case medium
     case high
+    case xhigh
+    case max
 
     var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .minimal: "Mínimo"
+        case .low: "Bajo"
+        case .medium: "Medio"
+        case .high: "Alto"
+        case .xhigh: "Muy alto"
+        case .max: "Máximo"
+        }
+    }
 }
 
 /// Ready-made refinement profiles selectable in Settings › Modelos. Each bundles the
@@ -98,6 +185,8 @@ struct Config: Equatable {
     static let defaultCleanupModel = "qwen/qwen3.8-27b"
     static let defaultOpenRouterCleanupModel = "google/gemini-3.8-flash:nitro"
     static let defaultOpenRouterModel = "anthropic/claude-haiku-5.5"
+    static let defaultClaudeCodeCleanupModel = "haiku"
+    static let defaultClaudeCodeCommandModel = "sonnet"
     /// Retried on HTTP 429: Groq rate-limits per model, so another model has its own
     /// untouched daily token budget. gpt-oss-20b over 8b-instant because it never drops or
     /// mutates dictated words — it under-punctuates instead, the right failure mode here.
@@ -112,6 +201,13 @@ struct Config: Equatable {
     var cleanupReasoningEffort: ReasoningEffort? = nil
     var commandProvider: LLMProvider = .groq
     var commandModel: String = defaultCleanupModel
+    var commandReasoningEffort: ReasoningEffort? = nil
+    /// Optional explicit path to the `claude` CLI binary. Empty means auto-discovery.
+    var claudeBinaryPath: String = ""
+    /// Optional `CLAUDE_CONFIG_DIR` for isolating the Claude Code account and MCP servers
+    /// from `~/.claude`. Empty uses Claude Code's default directory.
+    var claudeConfigDir: String = ""
+    var claudePermissionMode: ClaudePermissionMode = .bypassPermissions
     /// ISO codes of the languages the user dictates in, ordered by preference. Empty means
     /// unconstrained auto-detection. With several, the transcriber auto-detects and the
     /// refiner normalizes any out-of-list language misdetection (such as Galician or Portuguese
@@ -174,6 +270,7 @@ struct Config: Equatable {
         switch provider {
         case .groq: groqApiKey
         case .openRouter: openRouterApiKey
+        case .claudeCode: ""
         }
     }
 
@@ -181,6 +278,7 @@ struct Config: Equatable {
         switch provider {
         case .groq: hasKey
         case .openRouter: hasOpenRouterKey
+        case .claudeCode: true
         }
     }
 
@@ -247,6 +345,10 @@ struct Config: Equatable {
         var cleanupReasoningEffort: ReasoningEffort?
         var commandProvider: LLMProvider?
         var commandModel: String?
+        var commandReasoningEffort: ReasoningEffort?
+        var claudeBinaryPath: String?
+        var claudeConfigDir: String?
+        var claudePermissionMode: ClaudePermissionMode?
         /// Legacy single-language key, read for migration and no longer written.
         var language: String?
         var languages: [String]?
@@ -261,7 +363,7 @@ struct Config: Equatable {
     }
 
     func save() throws {
-        let defaultCommandModel = commandProvider == cleanupProvider
+        let defaultCommandModel = (commandProvider == cleanupProvider && commandProvider != .claudeCode)
             ? cleanupModel
             : commandProvider.defaultCommandModel
         let stored = Stored(
@@ -273,6 +375,10 @@ struct Config: Equatable {
             cleanupReasoningEffort: cleanupReasoningEffort,
             commandProvider: commandProvider == .groq ? nil : commandProvider,
             commandModel: commandModel == defaultCommandModel ? nil : commandModel,
+            commandReasoningEffort: commandReasoningEffort,
+            claudeBinaryPath: claudeBinaryPath.isEmpty ? nil : claudeBinaryPath,
+            claudeConfigDir: claudeConfigDir.isEmpty ? nil : claudeConfigDir,
+            claudePermissionMode: claudePermissionMode == .bypassPermissions ? nil : claudePermissionMode,
             language: nil,
             languages: languages.isEmpty ? nil : languages,
             systemPrompt: systemPrompt == Self.defaultSystemPrompt ? nil : systemPrompt,
@@ -299,7 +405,9 @@ struct Config: Equatable {
             ?? (stored.cleanupModel == nil ? cleanupProvider.defaultCleanupReasoningEffort : nil)
         let commandProvider = stored.commandProvider ?? .groq
         let commandModel = stored.commandModel ?? (
-            commandProvider == cleanupProvider ? cleanupModel : commandProvider.defaultCommandModel
+            (commandProvider == cleanupProvider && commandProvider != .claudeCode)
+                ? cleanupModel
+                : commandProvider.defaultCommandModel
         )
         return Config(
             groqApiKey: stored.groqApiKey ?? ProcessInfo.processInfo.environment["GROQ_API_KEY"] ?? "",
@@ -310,6 +418,10 @@ struct Config: Equatable {
             cleanupReasoningEffort: cleanupReasoningEffort,
             commandProvider: commandProvider,
             commandModel: commandModel,
+            commandReasoningEffort: stored.commandReasoningEffort,
+            claudeBinaryPath: stored.claudeBinaryPath ?? "",
+            claudeConfigDir: stored.claudeConfigDir ?? "",
+            claudePermissionMode: stored.claudePermissionMode ?? .bypassPermissions,
             languages: stored.languages ?? legacyLanguage ?? [],
             systemPrompt: stored.systemPrompt ?? defaultSystemPrompt,
             useCursorContext: stored.useCursorContext ?? true,
@@ -351,5 +463,9 @@ struct Config: Equatable {
 
     static var configURL: URL {
         configDir.appendingPathComponent("config.json")
+    }
+
+    static var defaultDedicatedClaudeConfigDir: URL {
+        configDir.appendingPathComponent("claude", isDirectory: true)
     }
 }

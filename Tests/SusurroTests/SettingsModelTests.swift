@@ -15,8 +15,10 @@ final class SettingsModelTests: XCTestCase {
     private var savedVaults: [Vault] = []
     private var keychainDown = false
 
-    private func makeModel(vault: Vault?, delay: Duration = .seconds(60)) -> SettingsModel {
+    private func makeModel(vault: Vault?, delay: Duration = .seconds(60),
+                           claudeService: ClaudeCodeService = .noop) -> SettingsModel {
         SettingsModel(config: config, vault: vault, section: .general, delay: delay,
+                      claudeService: claudeService,
                       saveConfig: { [unowned self] in savedConfigs.append($0) },
                       saveVault: { [unowned self] in
                           if keychainDown { throw KeychainDown() }
@@ -111,5 +113,47 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(SettingsSection.lastViewed(in: defaults), .general)
         SettingsSection.snippets.remember(in: defaults)
         XCTAssertEqual(SettingsSection.lastViewed(in: defaults), .snippets)
+    }
+
+    func testClaudeCodeAuthAndConnectMLogUpdateObservableState() async throws {
+        let signedInStatus = ClaudeAuthStatus(loggedIn: true, email: "brais@personal.example",
+                                              orgName: nil, subscriptionType: "max",
+                                              authMethod: "claude.ai", configDirectory: nil)
+        let connected = LockedFlag()
+        let service = ClaudeCodeService(
+            checkAuth: { _ in .signedOut },
+            signIn: { _ in signedInStatus },
+            signOut: { _ in },
+            listMCPServers: { _ in connected.value ? ["mlog"] : [] },
+            hasMLogBinary: { true },
+            connectMLog: { _ in connected.value = true }
+        )
+
+        let model = makeModel(vault: vault, claudeService: service)
+        model.form.commandProvider = .claudeCode
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(model.claudeAuth, .signedOut)
+        XCTAssertEqual(model.claudeMCPServers, [])
+
+        model.signInClaude()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(model.claudeAuth, .signedIn(signedInStatus))
+
+        model.connectMLogToClaude()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(model.claudeMCPServers, ["mlog"])
+
+        model.signOutClaude()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(model.claudeAuth, .signedOut)
+    }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage = false
+    var value: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return storage }
+        set { lock.lock(); defer { lock.unlock() }; storage = newValue }
     }
 }

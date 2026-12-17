@@ -95,6 +95,18 @@ final class PillPoseTests: XCTestCase {
         XCTAssertNil(pose(.processing).failure)
     }
 
+    func testAConfirmationLightsItsCheckAndMessageAndNothingElse() {
+        let confirmedState = PillState.confirmed("#148 creada en whitebox")
+        let shown = pose(confirmedState)
+        let rest = layout.geometry(of: confirmedState)
+        XCTAssertEqual(shown.confirmation?.message, "#148 creada en whitebox")
+        XCTAssertEqual(shown.confirmation?.check, PillInk(frame: rest.sign ?? .null, opacity: 1))
+        XCTAssertEqual(shown.confirmation?.text, PillInk(frame: rest.reason ?? .null, opacity: 1))
+        XCTAssertEqual(shown.confirmation?.textSize, rest.reason?.size)
+        XCTAssertNil(shown.failure)
+        XCTAssertNil(pose(.processing).confirmation)
+    }
+
     func testLeavingDimsEveryInkAndShrinksItTowardsTheCenterOfItsGlassWhileTheGlassStays() {
         let shown = pose(.holding)
         let leaving = pose(.holding, .leaving)

@@ -25,7 +25,7 @@ struct SettingsView: View {
         case .snippets:
             vaultPane { SnippetsSettings(snippets: $0.snippets, saveFailed: model.vaultSaveFailed) }
         case .models:
-            ModelsSettings(form: $model.form, saved: model.savedConfig)
+            ModelsSettings(model: model)
         }
     }
 
@@ -178,20 +178,18 @@ struct DictionarySettings: View {
 
 /// Settings › Modelos: the services Susurro calls, their keys and the models it asks for.
 struct ModelsSettings: View {
-    @Binding var form: SettingsForm
-    /// What is in effect, to say when a change is waiting for a key.
-    let saved: Config
+    @Bindable var model: SettingsModel
 
     var body: some View {
-        let applied = form.applied(to: saved)
+        let applied = model.form.applied(to: model.savedConfig)
         Form {
             Section {
-                SecureField("Groq", text: $form.groqApiKey, prompt: Text("gsk_…"))
-                if form.groqApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                SecureField("Groq", text: $model.form.groqApiKey, prompt: Text("gsk_…"))
+                if model.form.groqApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     SettingsWarning("Falta la API key de Groq",
                                     detail: applied.hasKey ? "Mientras tanto se usa la anterior" : "Sin ella no se puede dictar")
                 }
-                SecureField("OpenRouter", text: $form.openRouterApiKey, prompt: Text("Opcional"))
+                SecureField("OpenRouter", text: $model.form.openRouterApiKey, prompt: Text("Opcional"))
             } header: {
                 Text("API keys")
             } footer: {
@@ -199,7 +197,7 @@ struct ModelsSettings: View {
             }
 
             Section {
-                TextField("Modelo", text: $form.transcriptionModel, prompt: Text(Config.defaultTranscriptionModel))
+                TextField("Modelo", text: $model.form.transcriptionModel, prompt: Text(Config.defaultTranscriptionModel))
             } header: {
                 Text("Transcripción")
             } footer: {
@@ -208,27 +206,25 @@ struct ModelsSettings: View {
 
             Section {
                 LabeledContent("Perfil") {
-                    PopUpPicker(title: "Perfil", selection: $form.cleanupPreset, options: [
+                    PopUpPicker(title: "Perfil", selection: $model.form.cleanupPreset, options: [
                         .item(CleanupPreset.qwenGroq.title, .qwenGroq),
                         .item(CleanupPreset.geminiOpenRouter.title, .geminiOpenRouter),
                         .separator,
                         .item(CleanupPreset.custom.title, .custom),
                     ])
                 }
-                if form.cleanupPreset == .custom {
-                    ProviderPicker(provider: $form.cleanupProvider)
-                    TextField("Modelo", text: $form.cleanupModel, prompt: Text(form.cleanupProvider.defaultCleanupModel))
-                    LabeledContent("Razonamiento") {
-                        PopUpPicker(title: "Razonamiento", selection: $form.cleanupReasoningEffort, options: [
-                            .item("Por defecto del modelo", nil),
-                            .item("Mínimo", .minimal),
-                            .item("Bajo", .low),
-                            .item("Medio", .medium),
-                            .item("Alto", .high),
-                        ])
-                    }
+                if model.form.cleanupPreset == .custom {
+                    ProviderPicker(provider: $model.form.cleanupProvider)
+                    ModelPickerRow(title: "Modelo de refinado",
+                                   provider: model.form.cleanupProvider,
+                                   model: $model.form.cleanupModel,
+                                   defaultModel: model.form.cleanupProvider.defaultCleanupModel,
+                                   onPickPreset: { model.flush() })
+                    EffortPickerRow(title: "Razonamiento",
+                                    provider: model.form.cleanupProvider,
+                                    effort: $model.form.cleanupReasoningEffort)
                 }
-                if form.cleanupProvider == .openRouter, !applied.hasOpenRouterKey {
+                if model.form.cleanupProvider == .openRouter, !applied.hasOpenRouterKey {
                     MissingOpenRouterKey(inUse: applied.cleanupProvider)
                 }
             } header: {
@@ -238,31 +234,205 @@ struct ModelsSettings: View {
             }
 
             Section {
-                ProviderPicker(provider: $form.commandProvider)
-                TextField("Modelo", text: $form.commandModel, prompt: Text(form.commandProvider.defaultCommandModel))
-                if form.commandProvider == .openRouter, !applied.hasOpenRouterKey {
+                ProviderPicker(provider: $model.form.commandProvider)
+                ModelPickerRow(title: "Modelo de Modo comando",
+                               provider: model.form.commandProvider,
+                               model: $model.form.commandModel,
+                               defaultModel: model.form.commandProvider.defaultCommandModel,
+                               onPickPreset: { model.flush() })
+                EffortPickerRow(title: "Razonamiento de Modo comando",
+                                provider: model.form.commandProvider,
+                                effort: $model.form.commandReasoningEffort)
+                if model.form.commandProvider == .openRouter, !applied.hasOpenRouterKey {
                     MissingOpenRouterKey(inUse: applied.commandProvider)
                 }
-                TextField("Límite de selección", value: $form.maxCommandSelection, format: .number,
+                TextField("Límite de selección", value: $model.form.maxCommandSelection, format: .number,
                           prompt: Text("Sin límite"))
             } header: {
                 Text("Modo comando")
             } footer: {
                 Text("El límite, en caracteres, evita mandar al modelo selecciones enormes.")
             }
+
+            if model.usesClaudeCode {
+                ClaudeCodeSettingsSection(model: model)
+            }
         }
         .formStyle(.grouped)
     }
 
     private var cleanupFooter: String {
-        switch form.cleanupPreset {
+        switch model.form.cleanupPreset {
         case .qwenGroq:
             "Limpia y puntúa lo que dictas. Qwen 3.8 en Groq responde en ~0,3 s."
         case .geminiOpenRouter:
             "Limpia y puntúa lo que dictas. Gemini 3.8 Flash en OpenRouter (razonamiento mínimo) es más preciso en autocorrecciones (~1,6 s)."
         case .custom:
-            "Limpia y puntúa lo que dictas."
+            model.form.cleanupProvider == .claudeCode
+                ? "Claude Code limpia el dictado sin herramientas ni MCP, pero tarda unos segundos por frase; para dictado rápido conviene Groq u OpenRouter."
+                : "Limpia y puntúa lo que dictas."
         }
+    }
+}
+
+private struct ClaudeCodeSettingsSection: View {
+    @Bindable var model: SettingsModel
+
+    var body: some View {
+        Section {
+            LabeledContent("Configuración") {
+                PopUpPicker(title: "Configuración de Claude Code",
+                            selection: configChoiceBinding,
+                            options: configOptions)
+            }
+
+            if model.form.claudeConfigChoice != .standard {
+                LabeledContent("Carpeta") {
+                    HStack(spacing: 8) {
+                        Text(abbreviatedPath(model.form.claudeConfigDir))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Button("Elegir…", action: pickFolder)
+                        Button("Abrir", action: openFolder)
+                    }
+                }
+            }
+
+            accountRow
+
+            if case .binaryMissing = model.claudeAuth {
+                TextField("Ruta del binario", text: $model.form.claudeBinaryPath, prompt: Text("Automática"))
+            }
+
+            mcpRow
+
+            if let error = model.claudeActionError {
+                SettingsWarning("Error de Claude Code", detail: error)
+            }
+        } header: {
+            Text("Claude Code")
+        } footer: {
+            Text("Usa tu suscripción a través del CLI oficial. Una carpeta dedicada mantiene tu cuenta personal y tus MCP separados de ~/.claude. En Modo comando se ejecuta con bypass de permisos.")
+        }
+    }
+
+    private var configOptions: [PopUpPicker<ClaudeConfigChoice>.Option] {
+        var options: [PopUpPicker<ClaudeConfigChoice>.Option] = [
+            .item("Por defecto (~/.claude)", .standard),
+            .item("Carpeta propia (~/.config/susurro/claude)", .dedicated),
+        ]
+        if model.form.claudeConfigChoice == .custom {
+            options.append(.item("Carpeta personalizada", .custom))
+        }
+        return options
+    }
+
+    private var configChoiceBinding: Binding<ClaudeConfigChoice> {
+        Binding(
+            get: { model.form.claudeConfigChoice },
+            set: { model.selectClaudeConfigChoice($0) }
+        )
+    }
+
+    @ViewBuilder
+    private var accountRow: some View {
+        switch model.claudeAuth {
+        case .checking:
+            LabeledContent("Cuenta") {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Comprobando sesión…").foregroundStyle(.secondary)
+                }
+            }
+        case .binaryMissing:
+            SettingsWarning("No se encuentra Claude Code",
+                            detail: "Instala el CLI de Claude Code o indica la ruta del binario abajo")
+        case .signedOut:
+            LabeledContent("Cuenta") {
+                HStack(spacing: 8) {
+                    Text("Sin sesión iniciada").foregroundStyle(.secondary)
+                    Button("Iniciar sesión…") { model.signInClaude() }
+                }
+            }
+        case .signingIn:
+            LabeledContent("Cuenta") {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Esperando al navegador…").foregroundStyle(.secondary)
+                    Button("Cancelar") { model.cancelClaudeSignIn() }
+                }
+            }
+        case .signedIn(let status):
+            LabeledContent("Cuenta") {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                    Text(status.displayAccount)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Button("Cerrar sesión") { model.signOutClaude() }
+                }
+            }
+        case .error(let message):
+            LabeledContent("Cuenta") {
+                HStack(spacing: 8) {
+                    Text(message)
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Button("Reintentar") { model.refreshClaudeStatus() }
+                }
+            }
+        }
+    }
+
+    private var mcpRow: some View {
+        LabeledContent("Servidores MCP") {
+            HStack(spacing: 8) {
+                Text(model.claudeMCPServers.isEmpty ? "Ninguno" : model.claudeMCPServers.joined(separator: ", "))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if model.mlogBinaryAvailable, !model.claudeMCPServers.contains("mlog") {
+                    if model.isConnectingMLog {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Conectar MLog") { model.connectMLogToClaude() }
+                    }
+                }
+            }
+        }
+    }
+
+    private func pickFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Seleccionar"
+        if let current = ClaudeCodeCLI.expandedConfigDir(model.form.claudeConfigDir) {
+            panel.directoryURL = current
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            model.chooseClaudeConfigFolder(url)
+        }
+    }
+
+    private func openFolder() {
+        let url = ClaudeCodeCLI.expandedConfigDir(model.form.claudeConfigDir)
+            ?? Config.defaultDedicatedClaudeConfigDir
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(url)
+    }
+
+    private func abbreviatedPath(_ raw: String) -> String {
+        let home = ClaudeCodeCLI.homeDirectory(in: ProcessInfo.processInfo.environment)
+        if raw.hasPrefix(home) {
+            return "~" + raw.dropFirst(home.count)
+        }
+        return raw
     }
 }
 
@@ -274,6 +444,80 @@ private struct ProviderPicker: View {
             PopUpPicker(title: "Proveedor", selection: $provider, options: LLMProvider.allCases.map {
                 .item($0.displayName, $0)
             })
+        }
+    }
+}
+
+private enum ModelSelection: Hashable {
+    case preset(String)
+    case custom
+}
+
+private struct ModelPickerRow: View {
+    let title: String
+    let provider: LLMProvider
+    @Binding var model: String
+    let defaultModel: String
+    let onPickPreset: () -> Void
+    @State private var customMode = false
+
+    private var trimmedModel: String {
+        model.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var showsCustomField: Bool {
+        customMode || !provider.containsCuratedModel(trimmedModel)
+    }
+
+    private var selection: Binding<ModelSelection> {
+        Binding(
+            get: {
+                if customMode { return .custom }
+                return provider.containsCuratedModel(trimmedModel) ? .preset(trimmedModel) : .custom
+            },
+            set: { choice in
+                switch choice {
+                case .preset(let slug):
+                    customMode = false
+                    model = slug
+                    onPickPreset()
+                case .custom:
+                    customMode = true
+                }
+            }
+        )
+    }
+
+    private var options: [PopUpPicker<ModelSelection>.Option] {
+        provider.curatedModels.map { .item($0.title, .preset($0.slug)) }
+            + [.separator, .item("Personalizado…", .custom)]
+    }
+
+    var body: some View {
+        LabeledContent("Modelo") {
+            PopUpPicker(title: title, selection: selection, options: options)
+        }
+        .onChange(of: provider) { customMode = false }
+
+        if showsCustomField {
+            TextField("ID del modelo", text: $model, prompt: Text(defaultModel))
+        }
+    }
+}
+
+private struct EffortPickerRow: View {
+    let title: String
+    let provider: LLMProvider
+    @Binding var effort: ReasoningEffort?
+
+    private var options: [PopUpPicker<ReasoningEffort?>.Option] {
+        [.item("Por defecto del modelo", nil)]
+            + provider.supportedEfforts.map { .item($0.title, $0) }
+    }
+
+    var body: some View {
+        LabeledContent("Razonamiento") {
+            PopUpPicker(title: title, selection: $effort, options: options)
         }
     }
 }

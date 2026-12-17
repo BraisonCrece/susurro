@@ -49,6 +49,13 @@ struct PillFailure: Equatable {
     var textSize: CGSize
 }
 
+struct PillConfirmation: Equatable {
+    var message: String
+    var check: PillInk
+    var text: PillInk
+    var textSize: CGSize
+}
+
 struct PillCard: Equatable {
     /// Where the card rests: its content lays out at this size while the glass morphs.
     var frame: CGRect
@@ -68,6 +75,7 @@ struct PillPose: Equatable {
     var isCommand: Bool
     var marks: [PillMark]
     var failure: PillFailure?
+    var confirmation: PillConfirmation? = nil
     var card: PillCard?
     /// Off while a card shows: the drop keeps the card's frame, to bud out of it again, but the
     /// card is a single glass.
@@ -152,7 +160,8 @@ struct PillLayout {
         case .commandHolding: listening(showing: Self.commandSize)
         case .handsFree, .commandHandsFree: listening(showing: Self.lockSize)
         case .processing: processing
-        case .failed(let reason): failure(reasonWidth: evenWidth(measure(reason)))
+        case .failed(let reason): notice(textWidth: evenWidth(measure(reason)))
+        case .confirmed(let summary): notice(textWidth: evenWidth(measure(summary)))
         case .answering(let size): PillGeometry(voice: card(size))
         }
     }
@@ -204,10 +213,10 @@ struct PillLayout {
         return PillGeometry(voice: voice, dots: dots(in: voice))
     }
 
-    private func failure(reasonWidth: CGFloat) -> PillGeometry {
-        let gap = reasonWidth > 0 ? Self.warningGap : 0
+    private func notice(textWidth: CGFloat) -> PillGeometry {
+        let gap = textWidth > 0 ? Self.warningGap : 0
         let chrome = 2 * Self.inset + Self.warningSize.width + gap
-        let voice = capsule(width: min(Self.widest, chrome + reasonWidth))
+        let voice = capsule(width: min(Self.widest, chrome + textWidth))
         let reason = CGSize(width: voice.width - chrome, height: Self.reasonHeight)
         let content = row(of: [Self.warningSize, reason], gap: gap, in: voice)
         return PillGeometry(voice: voice, sign: content[0], reason: content[1])
@@ -273,7 +282,8 @@ extension PillLayout {
                           in: drop, of: scene),
             isCommand: scene.state.isCommand,
             marks: marks(of: scene, resting: rest),
-            failure: failure(of: scene, resting: rest))
+            failure: failure(of: scene, resting: rest),
+            confirmation: confirmation(of: scene, resting: rest))
     }
 
     /// The processing pill that opened into the card, with its inks gone and its glass
@@ -315,7 +325,7 @@ extension PillLayout {
         case .holding, .handsFree, .commandHolding, .commandHandsFree:
             scene.isFlattened ? flattened(rest.bars) : hearing(rest.bars)
         case .processing: waving(rest.dots)
-        case .failed, .answering: waving(dots(in: rest.voice)).map(\.stilled)
+        case .failed, .confirmed, .answering: waving(dots(in: rest.voice)).map(\.stilled)
         }
         guard !scene.showsVoiceInk else { return marks }
         let room = rest.voice.shrunk(by: Self.unlitInkScale)
@@ -338,13 +348,23 @@ extension PillLayout {
     }
 
     private func failure(of scene: PillScene, resting rest: PillGeometry) -> PillFailure? {
-        guard case .failed(let reason) = scene.state, let warning = rest.sign, let text = rest.reason else { return nil }
+        guard case .failed(let reason) = scene.state, let inks = noticeInks(of: scene, resting: rest) else { return nil }
+        return PillFailure(reason: reason, warning: inks.sign, text: inks.text, textSize: inks.textSize)
+    }
+
+    private func confirmation(of scene: PillScene, resting rest: PillGeometry) -> PillConfirmation? {
+        guard case .confirmed(let message) = scene.state, let inks = noticeInks(of: scene, resting: rest) else { return nil }
+        return PillConfirmation(message: message, check: inks.sign, text: inks.text, textSize: inks.textSize)
+    }
+
+    private func noticeInks(of scene: PillScene,
+                            resting rest: PillGeometry) -> (sign: PillInk, text: PillInk, textSize: CGSize)? {
+        guard let sign = rest.sign, let text = rest.reason else { return nil }
         let room = scene.showsVoiceInk ? rest.voice : rest.voice.shrunk(by: Self.unlitInkScale)
         let opacity: Double = scene.showsVoiceInk ? 1 : 0
-        return PillFailure(reason: reason,
-                           warning: PillInk(frame: warning.moved(from: rest.voice, to: room), opacity: opacity),
-                           text: PillInk(frame: text.moved(from: rest.voice, to: room), opacity: opacity),
-                           textSize: text.size)
+        return (PillInk(frame: sign.moved(from: rest.voice, to: room), opacity: opacity),
+                PillInk(frame: text.moved(from: rest.voice, to: room), opacity: opacity),
+                text.size)
     }
 }
 

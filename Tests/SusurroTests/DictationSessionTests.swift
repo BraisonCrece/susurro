@@ -326,9 +326,38 @@ final class DictationSessionTests: XCTestCase {
             XCTAssertTrue(DictationSession.State.handsFree(mode).isListening, "hands-free \(mode)")
             XCTAssertFalse(DictationSession.State.processing(mode).isListening, "processing \(mode)")
         }
-        for state in [DictationSession.State.idle, .failed(reason), .answering] {
+        for state in [DictationSession.State.idle, .failed(reason), .confirmed("#42 → Hecha"), .answering] {
             XCTAssertFalse(state.isListening, "\(state)")
         }
+    }
+
+    func testAConfirmationShowsForTwoPointSixSecondsThenGoesIdleAndAllowsInterruption() {
+        var dictation = StagedDictation()
+        dictation.holdCommand(for: 1)
+        dictation.send(.confirmed("#148 creada en whitebox"))
+        XCTAssertEqual(dictation.session.state, .confirmed("#148 creada en whitebox"))
+        dictation.wait(2.55)
+        XCTAssertEqual(dictation.session.state, .confirmed("#148 creada en whitebox"))
+        dictation.wait(0.1)
+        XCTAssertEqual(dictation.session.state, .idle)
+
+        var interrupted = StagedDictation()
+        interrupted.holdCommand(for: 1)
+        interrupted.send(.confirmed("#42 → Hecha"))
+        interrupted.wait(1)
+        interrupted.press()
+        interrupted.wait(3)
+        XCTAssertEqual(interrupted.session.state, .holding(.dictation))
+    }
+
+    func testAFollowUpConfirmationClosesTheCardAndShowsTheConfirmationPill() {
+        var card = StagedDictation.answering()
+        card.holdCommand(for: 1)
+        card.send(.confirmed("#58 → Hecha"))
+        XCTAssertEqual(card.closedAnswers, 1)
+        XCTAssertEqual(card.session.state, .confirmed("#58 → Hecha"))
+        card.wait(2.65)
+        XCTAssertEqual(card.session.state, .idle)
     }
 
     private func assertIgnoresRecalls(_ session: inout DictationSession, line: UInt = #line) {

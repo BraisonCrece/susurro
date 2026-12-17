@@ -89,7 +89,7 @@ struct PillChoreography {
     }
 
     private static func crossesWords(from scene: PillScene, to state: PillState) -> Bool {
-        scene.state.isFailure || scene.state.isAnswer || state.isFailure
+        scene.state.isNotice || scene.state.isAnswer || state.isNotice
     }
 
     private func opening(_ card: PillState, over scene: PillScene) -> [PillBeat] {

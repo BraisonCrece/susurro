@@ -9,6 +9,7 @@ enum PillState: Equatable {
     case commandHandsFree
     case processing
     case failed(String)
+    case confirmed(String)
     /// The answer card, sized by `PillLayout.streamingCardSize` while its answer streams in
     /// and by `PillLayout.cardSize` once the answer is whole.
     case answering(CGSize)
@@ -16,7 +17,7 @@ enum PillState: Equatable {
     var isListening: Bool {
         switch self {
         case .holding, .handsFree, .commandHolding, .commandHandsFree: true
-        case .processing, .failed, .answering: false
+        case .processing, .failed, .confirmed, .answering: false
         }
     }
 
@@ -32,6 +33,14 @@ enum PillState: Equatable {
         if case .failed = self { true } else { false }
     }
 
+    var isConfirmation: Bool {
+        if case .confirmed = self { true } else { false }
+    }
+
+    var isNotice: Bool {
+        isFailure || isConfirmation
+    }
+
     var accessibilityLabel: String {
         switch self {
         case .holding: "Grabando"
@@ -40,6 +49,7 @@ enum PillState: Equatable {
         case .commandHandsFree: "Modo comando en manos libres"
         case .processing: "Procesando"
         case .failed(let reason): "Error: \(reason)"
+        case .confirmed(let summary): summary
         case .answering: "Respuesta de Susurro"
         }
     }
@@ -84,6 +94,8 @@ final class GlassPill {
     func showProcessing() { show(.processing) }
 
     func showError(_ reason: String) { show(.failed(reason)) }
+
+    func showConfirmation(_ summary: String) { show(.confirmed(summary)) }
 
     func hide() { send(.hide) }
 

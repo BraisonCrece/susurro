@@ -34,10 +34,12 @@ final class PillChoreographyTests: XCTestCase {
     }
 
     func testLeavingAnErrorClearsItsWordsBeforeTheGlassReshapes() {
-        for to in [PillState.holding, .handsFree, .processing] {
-            let beats = full.show(to, over: scene(failure))
-            XCTAssertEqual(beats.map(\.scene), [scene(failure, .leaving), scene(to, .forming), scene(to)], "\(to)")
-            XCTAssertTrue(beats.map(\.delay).isStrictlyIncreasing, "\(to)")
+        for notice in [failure, PillState.confirmed("#42 → Hecha")] {
+            for to in [PillState.holding, .handsFree, .processing] {
+                let beats = full.show(to, over: scene(notice))
+                XCTAssertEqual(beats.map(\.scene), [scene(notice, .leaving), scene(to, .forming), scene(to)], "\(notice) -> \(to)")
+                XCTAssertTrue(beats.map(\.delay).isStrictlyIncreasing, "\(notice) -> \(to)")
+            }
         }
     }
 

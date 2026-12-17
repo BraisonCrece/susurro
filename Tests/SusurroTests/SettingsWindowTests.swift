@@ -24,6 +24,7 @@ final class SettingsWindowTests: XCTestCase {
             config: baseConfig,
             vault: nil,
             section: .general,
+            claudeService: .noop,
             saveConfig: { savedConfigs.append($0) },
             saveVault: { _ in },
             loadVault: { nil }
@@ -38,7 +39,7 @@ final class SettingsWindowTests: XCTestCase {
         pumpRunLoop()
 
         let popUps = findPopUps(in: try XCTUnwrap(window.contentView))
-        XCTAssertEqual(popUps.count, 2)
+        XCTAssertEqual(popUps.count, 4)
 
         let perfil = try XCTUnwrap(popUps.first { $0.accessibilityLabel() == "Perfil" })
         XCTAssertEqual(perfil.itemArray.map { $0.isSeparatorItem ? "---" : $0.title }, [
@@ -63,6 +64,7 @@ final class SettingsWindowTests: XCTestCase {
             config: baseConfig,
             vault: nil,
             section: .models,
+            claudeService: .noop,
             saveConfig: { savedConfigs.append($0) },
             saveVault: { _ in },
             loadVault: { nil }
@@ -80,7 +82,7 @@ final class SettingsWindowTests: XCTestCase {
         pumpRunLoop()
 
         let popUps = findPopUps(in: try XCTUnwrap(window.contentView))
-        XCTAssertEqual(popUps.count, 4)
+        XCTAssertEqual(popUps.count, 7)
 
         let reasoning = try XCTUnwrap(popUps.first { $0.accessibilityLabel() == "Razonamiento" })
         reasoning.selectItem(at: 2) // Bajo
@@ -90,6 +92,52 @@ final class SettingsWindowTests: XCTestCase {
         reasoning.selectItem(at: 0) // Por defecto del modelo
         reasoning.sendAction(reasoning.action, to: reasoning.target)
         XCTAssertNil(savedConfigs.last?.cleanupReasoningEffort)
+    }
+
+    func testSelectingClaudeCodeInCommandModeRevealsClaudeConfigPopUp() throws {
+        var savedConfigs: [Config] = []
+        let model = SettingsModel(
+            config: baseConfig,
+            vault: nil,
+            section: .models,
+            claudeService: .noop,
+            saveConfig: { savedConfigs.append($0) },
+            saveVault: { _ in },
+            loadVault: { nil }
+        )
+        let controller = SettingsWindowController()
+        let window = controller.makeWindow(for: model)
+        defer { window.close() }
+        window.orderBack(nil)
+        pumpRunLoop()
+
+        let provider = try XCTUnwrap(findPopUps(in: try XCTUnwrap(window.contentView))
+            .first { $0.accessibilityLabel() == "Proveedor" })
+        XCTAssertEqual(provider.itemArray.map(\.title), ["Groq", "OpenRouter", "Claude Code"])
+        provider.selectItem(at: 2)
+        provider.sendAction(provider.action, to: provider.target)
+        pumpRunLoop()
+
+        XCTAssertEqual(savedConfigs.last?.commandProvider, .claudeCode)
+        XCTAssertEqual(savedConfigs.last?.commandModel, Config.defaultClaudeCodeCommandModel)
+        let popUps = findPopUps(in: try XCTUnwrap(window.contentView))
+        XCTAssertNotNil(popUps.first { $0.accessibilityLabel() == "Configuración de Claude Code" })
+
+        let modelPopUp = try XCTUnwrap(popUps.first { $0.accessibilityLabel() == "Modelo de Modo comando" })
+        XCTAssertEqual(modelPopUp.itemArray.map { $0.isSeparatorItem ? "---" : $0.title }, [
+            "Claude Haiku", "Claude Sonnet", "Claude Opus", "Claude Fable", "---", "Personalizado…",
+        ])
+        modelPopUp.selectItem(at: 2) // Claude Opus
+        modelPopUp.sendAction(modelPopUp.action, to: modelPopUp.target)
+        XCTAssertEqual(savedConfigs.last?.commandModel, "opus")
+
+        let effortPopUp = try XCTUnwrap(popUps.first { $0.accessibilityLabel() == "Razonamiento de Modo comando" })
+        XCTAssertEqual(effortPopUp.itemArray.map(\.title), [
+            "Por defecto del modelo", "Bajo", "Medio", "Alto", "Muy alto", "Máximo",
+        ])
+        effortPopUp.selectItem(at: 3) // Alto
+        effortPopUp.sendAction(effortPopUp.action, to: effortPopUp.target)
+        XCTAssertEqual(savedConfigs.last?.commandReasoningEffort, .high)
     }
 
     func testSettingsWindowConfiguresManagedNonFullScreenBehavior() {

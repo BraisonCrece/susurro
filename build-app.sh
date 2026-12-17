@@ -26,7 +26,7 @@ fi
 
 echo "==> Building release binary (universal)"
 swift build -c release --arch arm64 --arch x86_64
-PRODUCTS=".build/apple/Products/Release"
+PRODUCTS=$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)
 BIN="$PRODUCTS/$APP"
 [ -f "$BIN" ] || { echo "Binary not found at $BIN"; exit 1; }
 

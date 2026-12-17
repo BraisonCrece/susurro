@@ -146,6 +146,10 @@ private struct PillInks: View {
                 FailureNote(failure: failure)
                     .transition(.opacity)
             }
+            if let confirmation = pose.confirmation {
+                ConfirmationNote(confirmation: confirmation)
+                    .transition(.opacity)
+            }
         }
         .panelSized()
     }
@@ -237,6 +241,28 @@ private struct FailureNote: View {
                 .inkShadow()
                 .placed(at: failure.text.frame, sized: failure.textSize)
                 .presence(failure.text.opacity)
+        }
+        .panelSized()
+    }
+}
+
+private struct ConfirmationNote: View {
+    let confirmation: PillConfirmation
+
+    var body: some View {
+        ZStack {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.green)
+                .placed(at: confirmation.check.frame, sized: PillLayout.warningSize)
+                .presence(confirmation.check.opacity)
+            Text(confirmation.message)
+                .font(Font(PillReason.font))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .inkShadow()
+                .placed(at: confirmation.text.frame, sized: confirmation.textSize)
+                .presence(confirmation.text.opacity)
         }
         .panelSized()
     }

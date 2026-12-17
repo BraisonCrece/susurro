@@ -93,6 +93,16 @@ The language model only sees the names of what you saved ("Email · Trabajo"), n
 values. The values are kept in the macOS Keychain and pasted locally, marked so clipboard
 managers don't record them. Unlike dictations, they are not kept for ⌃⇧V.
 
+Want Command Mode to run external actions (like creating or updating tasks in MLog, with or
+without selected text)? Choose **Claude Code** as the provider in **Ajustes… › Modelos**:
+- Susurro invokes your local `claude` CLI directly using your subscription (no API key needed
+  for Command Mode).
+- Pick **Por defecto (`~/.claude`)** or a dedicated **Carpeta propia (`~/.config/susurro/claude`)**
+  to isolate your personal Claude account and MCP servers, sign in from Settings, and connect
+  MLog in one click.
+- Completed actions show a brief green confirmation pill (e.g. `✓ #148 creada en whitebox`),
+  while queries and ambiguous requests open the answer card with voice follow-up (`--resume`).
+
 Lost a dictation because no text field had focus? Click into one and press **⌃⇧V**:
 Susurro pastes your last dictation there and leaves it on your clipboard, so you can paste
 it again anywhere. Before your first dictation the pill tells you there is nothing to

@@ -184,4 +184,42 @@ final class SettingsFormTests: XCTestCase {
         listed.languages.append("gl")
         XCTAssertFalse(listed.differsOnlyInText(from: form))
     }
+
+    func testClaudeCodeProviderAppliesWithoutApiKeyAndSwapsToItsDefaults() {
+        var form = SettingsForm(saved)
+        form.commandProvider = .claudeCode
+        XCTAssertEqual(form.commandModel, Config.defaultClaudeCodeCommandModel)
+
+        form.cleanupPreset = .custom
+        form.cleanupProvider = .claudeCode
+        XCTAssertEqual(form.cleanupModel, Config.defaultClaudeCodeCleanupModel)
+        XCTAssertNil(form.cleanupReasoningEffort)
+
+        form.claudeConfigDir = "  ~/.config/susurro/claude  "
+        form.claudeBinaryPath = "  /usr/local/bin/claude  "
+        let applied = form.applied(to: saved)
+        XCTAssertEqual(applied.commandProvider, .claudeCode)
+        XCTAssertEqual(applied.commandModel, Config.defaultClaudeCodeCommandModel)
+        XCTAssertEqual(applied.cleanupProvider, .claudeCode)
+        XCTAssertEqual(applied.cleanupModel, Config.defaultClaudeCodeCleanupModel)
+        XCTAssertEqual(applied.claudeConfigDir, "~/.config/susurro/claude")
+        XCTAssertEqual(applied.claudeBinaryPath, "/usr/local/bin/claude")
+        XCTAssertEqual(form.claudeConfigChoice, .dedicated)
+    }
+
+    func testSwitchingProviderSwapsCuratedModelsAndResetsUnsupportedEfforts() {
+        var form = SettingsForm(saved)
+        form.commandModel = "openai/gpt-oss-120b"
+        form.commandReasoningEffort = .minimal
+        form.commandProvider = .claudeCode
+        XCTAssertEqual(form.commandModel, Config.defaultClaudeCodeCommandModel)
+        XCTAssertNil(form.commandReasoningEffort)
+
+        form.commandReasoningEffort = .max
+        XCTAssertEqual(form.applied(to: saved).commandReasoningEffort, .max)
+
+        form.commandProvider = .groq
+        XCTAssertEqual(form.commandModel, Config.defaultCleanupModel)
+        XCTAssertNil(form.commandReasoningEffort)
+    }
 }

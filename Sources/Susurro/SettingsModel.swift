@@ -39,17 +39,69 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     }
 }
 
+/// Live status of the Claude Code CLI session shown in Settings › Modelos.
+enum ClaudeAuthState: Equatable {
+    case checking
+    case binaryMissing
+    case signedOut
+    case signingIn
+    case signedIn(ClaudeAuthStatus)
+    case error(String)
+}
+
+/// Injectable Claude Code operations for Settings, so unit tests never spawn real CLI processes.
+struct ClaudeCodeService: Sendable {
+    var checkAuth: @Sendable (Config) async -> ClaudeAuthCheck
+    var signIn: @Sendable (Config) async throws -> ClaudeAuthStatus
+    var signOut: @Sendable (Config) async throws -> Void
+    var listMCPServers: @Sendable (Config) -> [String]
+    var hasMLogBinary: @Sendable () -> Bool
+    var connectMLog: @Sendable (Config) async throws -> Void
+
+    static let live = ClaudeCodeService(
+        checkAuth: { config in await ClaudeCodeClient.checkAuthStatus(config: config) },
+        signIn: { config in try await ClaudeCodeClient.signIn(config: config) },
+        signOut: { config in try await ClaudeCodeClient.signOut(config: config) },
+        listMCPServers: { config in
+            ClaudeCodeCLI.readMCPServerNames(configDir: ClaudeCodeCLI.expandedConfigDir(config.claudeConfigDir))
+        },
+        hasMLogBinary: { ClaudeCodeCLI.resolveMLogBinary() != nil },
+        connectMLog: { config in try await ClaudeCodeClient.connectMLog(config: config) }
+    )
+
+    static let noop = ClaudeCodeService(
+        checkAuth: { _ in .signedOut },
+        signIn: { _ in throw ClaudeCodeError.notLoggedIn },
+        signOut: { _ in },
+        listMCPServers: { _ in [] },
+        hasMLogBinary: { false },
+        connectMLog: { _ in }
+    )
+}
+
 /// Settings apply as they change, with no Save button: a switch or a list edit is saved at
 /// once, typing after a short pause, and whatever is pending when the window closes. The
 /// vault reaches the Keychain only when it changed, and never when it could not be read.
 @MainActor
 @Observable
 final class SettingsModel {
-    var section: SettingsSection
+    var section: SettingsSection {
+        didSet {
+            if section == .models, usesClaudeCode {
+                refreshClaudeStatus()
+            }
+        }
+    }
     var form: SettingsForm {
         didSet {
             guard form != oldValue else { return }
+            let claudeChanged = form.claudeConfigDir != oldValue.claudeConfigDir
+                || form.claudeBinaryPath != oldValue.claudeBinaryPath
+                || (usesClaudeCode && !(oldValue.cleanupProvider == .claudeCode || oldValue.commandProvider == .claudeCode))
             if form.differsOnlyInText(from: oldValue) { scheduleSave() } else { flush() }
+            if claudeChanged, usesClaudeCode {
+                refreshClaudeStatus()
+            }
         }
     }
     /// nil when the Keychain could not be read: the vault panes say so instead of offering
@@ -60,15 +112,28 @@ final class SettingsModel {
     private(set) var savedConfig: Config
     /// The last Keychain write failed; the next change or closing the window tries again.
     private(set) var vaultSaveFailed = false
+    private(set) var claudeAuth: ClaudeAuthState = .checking
+    private(set) var claudeMCPServers: [String] = []
+    private(set) var claudeActionError: String?
+    private(set) var isConnectingMLog = false
+    let mlogBinaryAvailable: Bool
+
+    var usesClaudeCode: Bool {
+        form.cleanupProvider == .claudeCode || form.commandProvider == .claudeCode
+    }
 
     @ObservationIgnored private var savedVault: Vault?
     @ObservationIgnored private let delay: Duration
     @ObservationIgnored private let saveConfig: (Config) -> Void
     @ObservationIgnored private let saveVault: (Vault) throws -> Void
     @ObservationIgnored private let loadVault: () -> Vault?
+    @ObservationIgnored private let claudeService: ClaudeCodeService
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
+    @ObservationIgnored private var claudeStatusTask: Task<Void, Never>?
+    @ObservationIgnored private var claudeAuthTask: Task<Void, Never>?
 
     init(config: Config, vault: Vault?, section: SettingsSection, delay: Duration = .milliseconds(800),
+         claudeService: ClaudeCodeService = .live,
          saveConfig: @escaping (Config) -> Void,
          saveVault: @escaping (Vault) throws -> Void,
          loadVault: @escaping () -> Vault?) {
@@ -78,9 +143,14 @@ final class SettingsModel {
         savedConfig = config
         savedVault = vault
         self.delay = delay
+        self.claudeService = claudeService
+        self.mlogBinaryAvailable = claudeService.hasMLogBinary()
         self.saveConfig = saveConfig
         self.saveVault = saveVault
         self.loadVault = loadVault
+        if section == .models, usesClaudeCode {
+            refreshClaudeStatus()
+        }
     }
 
     func flush() {
@@ -107,6 +177,123 @@ final class SettingsModel {
         guard vaultDraft == nil, let vault = loadVault() else { return }
         savedVault = vault
         vaultDraft = VaultDraft(vault)
+    }
+
+    // MARK: - Claude Code account & MCP actions
+
+    func selectClaudeConfigChoice(_ choice: ClaudeConfigChoice) {
+        switch choice {
+        case .standard:
+            form.claudeConfigDir = ""
+        case .dedicated:
+            let dir = Config.defaultDedicatedClaudeConfigDir
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            form.claudeConfigDir = dir.path
+        case .custom:
+            break
+        }
+        flush()
+        refreshClaudeStatus()
+    }
+
+    func chooseClaudeConfigFolder(_ url: URL) {
+        form.claudeConfigDir = url.path
+        flush()
+        refreshClaudeStatus()
+    }
+
+    func refreshClaudeStatus() {
+        claudeStatusTask?.cancel()
+        claudeActionError = nil
+        let effective = form.applied(to: savedConfig)
+        claudeMCPServers = claudeService.listMCPServers(effective)
+        if claudeAuth != .signingIn {
+            claudeAuth = .checking
+        }
+        let service = claudeService
+        claudeStatusTask = Task { @MainActor [weak self] in
+            let check = await service.checkAuth(effective)
+            guard !Task.isCancelled, let self, self.claudeAuth != .signingIn else { return }
+            switch check {
+            case .binaryMissing: self.claudeAuth = .binaryMissing
+            case .signedIn(let status): self.claudeAuth = .signedIn(status)
+            case .signedOut: self.claudeAuth = .signedOut
+            case .error(let message): self.claudeAuth = .error(message)
+            }
+            self.claudeMCPServers = service.listMCPServers(effective)
+        }
+    }
+
+    func signInClaude() {
+        claudeStatusTask?.cancel()
+        claudeAuthTask?.cancel()
+        claudeActionError = nil
+        claudeAuth = .signingIn
+        let effective = form.applied(to: savedConfig)
+        let service = claudeService
+        claudeAuthTask = Task { @MainActor [weak self] in
+            do {
+                let status = try await service.signIn(effective)
+                guard !Task.isCancelled, let self else { return }
+                self.claudeAuth = .signedIn(status)
+                self.claudeMCPServers = service.listMCPServers(effective)
+            } catch is CancellationError {
+                self?.refreshClaudeStatus()
+            } catch {
+                guard let self else { return }
+                self.claudeAuth = .error(error.localizedDescription)
+            }
+        }
+    }
+
+    func cancelClaudeSignIn() {
+        claudeAuthTask?.cancel()
+        claudeAuthTask = nil
+        claudeAuth = .checking
+        refreshClaudeStatus()
+    }
+
+    func signOutClaude() {
+        claudeAuthTask?.cancel()
+        claudeActionError = nil
+        let effective = form.applied(to: savedConfig)
+        let service = claudeService
+        claudeAuthTask = Task { @MainActor [weak self] in
+            do {
+                try await service.signOut(effective)
+                guard !Task.isCancelled, let self else { return }
+                self.claudeAuth = .signedOut
+            } catch is CancellationError {
+                return
+            } catch {
+                self?.claudeActionError = error.localizedDescription
+            }
+        }
+    }
+
+    func connectMLogToClaude() {
+        guard !isConnectingMLog else { return }
+        claudeActionError = nil
+        isConnectingMLog = true
+        let effective = form.applied(to: savedConfig)
+        let service = claudeService
+        Task { @MainActor [weak self] in
+            defer { self?.isConnectingMLog = false }
+            do {
+                try await service.connectMLog(effective)
+                guard let self else { return }
+                self.claudeMCPServers = service.listMCPServers(effective)
+            } catch {
+                self?.claudeActionError = error.localizedDescription
+            }
+        }
+    }
+
+    func cancelBackgroundWork() {
+        claudeStatusTask?.cancel()
+        claudeStatusTask = nil
+        claudeAuthTask?.cancel()
+        claudeAuthTask = nil
     }
 
     private func scheduleSave() {

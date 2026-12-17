@@ -53,13 +53,24 @@ struct DictationPipeline {
         // WILL land. If the refiner errors out or eats the transcript, the raw transcript
         // is delivered as-is — the words are the user's, the polish is optional.
         do {
-            let clean = try await withFallback(provider: config.cleanupProvider, model: config.cleanupModel) { model in
-                let effort = model == config.cleanupModel ? config.cleanupReasoningEffort : nil
-                return try await client.cleanup(transcript: raw, provider: config.cleanupProvider, model: model,
-                                                reasoningEffort: effort, context: context, technical: technical,
-                                                layout: layout, detectedLanguage: detectedLanguage)
+            let clean: String
+            if config.cleanupProvider == .claudeCode {
+                let system = PromptBuilder.systemPrompt(config: config, context: context,
+                                                        technical: technical, layout: layout,
+                                                        detectedLanguage: detectedLanguage)
+                clean = try await ClaudeCodeClient(config: config)
+                    .cleanup(system: system, transcript: raw, model: config.cleanupModel,
+                             reasoningEffort: config.cleanupReasoningEffort)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                clean = try await withFallback(provider: config.cleanupProvider, model: config.cleanupModel) { model in
+                    let effort = model == config.cleanupModel ? config.cleanupReasoningEffort : nil
+                    return try await client.cleanup(transcript: raw, provider: config.cleanupProvider, model: model,
+                                                    reasoningEffort: effort, context: context, technical: technical,
+                                                    layout: layout, detectedLanguage: detectedLanguage)
+                }
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !clean.isEmpty else { throw EmptyRefinement() }
             return await deliver(clean, after: context, refinerFailure: nil)
         } catch {
@@ -120,9 +131,107 @@ struct DictationPipeline {
         let system = PromptBuilder.selectionSystemPrompt(config: config, site: site, followingUp: followingUp)
         let user = followingUp
             ? PromptBuilder.followUpUserMessage(thread, instruction: instruction)
-            : PromptBuilder.commandUserMessage(instruction: instruction, selection: thread.selection)
+            : PromptBuilder.commandUserMessage(instruction: instruction, selection: thread.selection ?? "")
         return selectionReply(site: site) { model in
-            client.streamChat(provider: provider, system: system, user: user, model: model)
+            let effort = model == config.commandModel ? config.commandReasoningEffort : nil
+            return client.streamChat(provider: provider, system: system, user: user, model: model,
+                                     reasoningEffort: effort)
+        }
+    }
+
+    // MARK: - Claude Code Command Mode
+
+    func runClaudeCommand(instruction: String, selection: CommandSelection?,
+                          catalog: DataCatalog) -> AsyncThrowingStream<CommandReply.Event, Error> {
+        let system = PromptBuilder.claudeCommandSystemPrompt(
+            config: config,
+            hasSelection: selection != nil,
+            site: selection?.site,
+            hasSavedItems: !catalog.isEmpty,
+            followingUp: false
+        )
+        let prompt = PromptBuilder.claudeCommandUserMessage(instruction: instruction,
+                                                            selection: selection,
+                                                            catalog: catalog)
+        let client = ClaudeCodeClient(config: config)
+        return claudeReply(site: selection?.site,
+                           events: client.streamCommand(system: system, prompt: prompt,
+                                                        model: config.commandModel,
+                                                        resumeSessionID: nil,
+                                                        reasoningEffort: config.commandReasoningEffort))
+    }
+
+    func followUpClaudeCommand(sessionID: String,
+                               instruction: String) -> AsyncThrowingStream<CommandReply.Event, Error> {
+        let prompt = PromptBuilder.claudeFollowUpUserMessage(instruction: instruction)
+        let client = ClaudeCodeClient(config: config)
+        return claudeReply(site: .readOnly,
+                           events: client.streamCommand(system: nil, prompt: prompt,
+                                                        model: config.commandModel,
+                                                        resumeSessionID: sessionID,
+                                                        reasoningEffort: config.commandReasoningEffort))
+    }
+
+    /// Pipes `ClaudeStreamEvent`s through `CommandReply.Parser`. Purely transport-agnostic for tests.
+    func claudeReply(site: SelectionSite?,
+                     events: AsyncThrowingStream<ClaudeStreamEvent, Error>)
+        -> AsyncThrowingStream<CommandReply.Event, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    var parser = CommandReply.Parser(site: site)
+                    var emittedAny = false
+                    func send(_ parsed: [CommandReply.Event]) {
+                        for event in parsed {
+                            if case .mode = event { emittedAny = true }
+                            continuation.yield(event)
+                        }
+                    }
+                    for try await event in events {
+                        switch event {
+                        case .sessionID(let sid):
+                            continuation.yield(.sessionID(sid))
+                        case .toolStarted:
+                            parser.resetForNewTurn()
+                        case .textDelta(let delta):
+                            send(parser.feed(delta))
+                        case .turnEnded(let stopReason):
+                            if stopReason == "end_turn" {
+                                send(parser.commitTurn())
+                            }
+                        case .result(let text, let sid, let isError):
+                            if isError {
+                                throw ClaudeCodeError.classifyFailure(exitCode: 1, message: text)
+                            }
+                            if let sid, !sid.isEmpty {
+                                continuation.yield(.sessionID(sid))
+                            }
+                            if !parser.hasTextOrMode, !text.isEmpty {
+                                send(parser.feed(text))
+                            }
+                        }
+                    }
+                    send(parser.finish())
+                    guard emittedAny else { throw EmptyRefinement() }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// Pastes a saved datum or snippet from `catalog` locally without ever leaving the Mac.
+    func deliverSavedItem(id: String, catalog: DataCatalog, field: FieldKind) async -> DictationOutcome {
+        guard let text = catalog.item(withID: id)?.text(for: field) else {
+            return .refused("No lo tengo guardado")
+        }
+        return await MainActor.run {
+            switch TextInjector.inject(text, customData: NSPasteboard.concealedMarker) {
+            case .pasted: .insertedSavedItem
+            case .clipboardFallback: .savedItemOnClipboard
+            }
         }
     }
 
@@ -175,8 +284,10 @@ struct DictationPipeline {
         do {
             catalog = DataCatalog(vault: try vault.load(), locale: config.dataLocale)
             reply = try await withFallback(provider: config.commandProvider, model: config.commandModel) { model in
-                try await client.pickSavedItem(instruction: instruction, catalog: catalog,
-                                               provider: config.commandProvider, model: model)
+                let effort = model == config.commandModel ? config.commandReasoningEffort : nil
+                return try await client.pickSavedItem(instruction: instruction, catalog: catalog,
+                                                      provider: config.commandProvider, model: model,
+                                                      reasoningEffort: effort)
             }
         } catch {
             NSLog("[Susurro] saved item lookup failed: %@", error.localizedDescription)
@@ -184,13 +295,7 @@ struct DictationPipeline {
         }
         switch InsertPrompt.decision(from: reply, catalog: catalog) {
         case .insert(let id):
-            guard let text = catalog.item(withID: id)?.text(for: field) else { return .refused("No lo tengo guardado") }
-            return await MainActor.run {
-                switch TextInjector.inject(text, customData: NSPasteboard.concealedMarker) {
-                case .pasted: .insertedSavedItem
-                case .clipboardFallback: .savedItemOnClipboard
-                }
-            }
+            return await deliverSavedItem(id: id, catalog: catalog, field: field)
         case .needsSelection:
             return .refused("Selecciona texto primero")
         case .missing(let what):

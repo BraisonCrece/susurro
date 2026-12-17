@@ -136,19 +136,22 @@ enum SelectionReply {
     }
 }
 
-/// The questions asked about one selection while its card stays open, so a follow-up such as
-/// «¿y en inglés?» knows what it refers to. Closing the card forgets it.
+/// The questions asked while the answer card stays open, so a follow-up such as
+/// «¿y en inglés?» or «marca la primera como hecha» knows what it refers to.
+/// Closing the card forgets it.
 struct AnswerThread: Equatable {
     struct Turn: Equatable {
         let question: String
         var answer: String
     }
 
-    let selection: String
+    let selection: String?
+    var claudeSessionID: String?
     private(set) var turns: [Turn] = []
 
-    init(selection: String) {
+    init(selection: String? = nil, claudeSessionID: String? = nil) {
         self.selection = selection
+        self.claudeSessionID = claudeSessionID
     }
 
     mutating func ask(_ question: String) {

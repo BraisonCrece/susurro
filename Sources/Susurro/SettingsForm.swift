@@ -1,5 +1,11 @@
 import Foundation
 
+enum ClaudeConfigChoice: Hashable {
+    case standard
+    case dedicated
+    case custom
+}
+
 /// What the settings window edits. Fields keep exactly what the user typed; `applied(to:)`
 /// derives the config to save from them, so normalizing a value never rewrites a field
 /// under the cursor.
@@ -26,16 +32,38 @@ struct SettingsForm: Equatable {
             let swapped = Self.model(cleanupModel, from: oldValue, to: cleanupProvider, \.defaultCleanupModel)
             let replacedWithDefault = swapped != cleanupModel
             cleanupModel = swapped
-            cleanupReasoningEffort = replacedWithDefault ? cleanupProvider.defaultCleanupReasoningEffort : nil
+            if replacedWithDefault {
+                cleanupReasoningEffort = cleanupProvider.defaultCleanupReasoningEffort
+            } else if !cleanupProvider.supportsEffort(cleanupReasoningEffort) {
+                cleanupReasoningEffort = nil
+            }
         }
     }
     var cleanupModel: String
     var cleanupReasoningEffort: ReasoningEffort?
     var commandProvider: LLMProvider {
-        didSet { commandModel = Self.model(commandModel, from: oldValue, to: commandProvider, \.defaultCommandModel) }
+        didSet {
+            guard commandProvider != oldValue else { return }
+            let swapped = Self.model(commandModel, from: oldValue, to: commandProvider, \.defaultCommandModel)
+            commandModel = swapped
+            if !commandProvider.supportsEffort(commandReasoningEffort) {
+                commandReasoningEffort = commandProvider.defaultCommandReasoningEffort
+            }
+        }
     }
     var commandModel: String
+    var commandReasoningEffort: ReasoningEffort?
     var maxCommandSelection: Int?
+    var claudeConfigDir: String
+    var claudeBinaryPath: String
+
+    var claudeConfigChoice: ClaudeConfigChoice {
+        let trimmed = claudeConfigDir.trimmed
+        if trimmed.isEmpty { return .standard }
+        let dedicated = Config.defaultDedicatedClaudeConfigDir.path
+        if trimmed == dedicated || trimmed == "~/.config/susurro/claude" { return .dedicated }
+        return .custom
+    }
 
     init(_ config: Config) {
         groqApiKey = config.hasKey ? config.groqApiKey : ""
@@ -54,7 +82,10 @@ struct SettingsForm: Equatable {
                                                reasoningEffort: config.cleanupReasoningEffort)
         commandProvider = config.commandProvider
         commandModel = config.commandModel
+        commandReasoningEffort = config.commandReasoningEffort
         maxCommandSelection = config.maxCommandSelectionCharacters
+        claudeConfigDir = config.claudeConfigDir
+        claudeBinaryPath = config.claudeBinaryPath
     }
 
     /// The config to save over `saved`. Pasted keys lose the whitespace that would break the
@@ -79,15 +110,23 @@ struct SettingsForm: Equatable {
             config.cleanupProvider = cleanupProvider
             let trimmedModel = cleanupModel.trimmed
             config.cleanupModel = trimmedModel.nonEmpty ?? cleanupProvider.defaultCleanupModel
-            config.cleanupReasoningEffort = trimmedModel.isEmpty
+            let desiredEffort = trimmedModel.isEmpty
                 ? cleanupProvider.defaultCleanupReasoningEffort
                 : cleanupReasoningEffort
+            config.cleanupReasoningEffort = cleanupProvider.supportsEffort(desiredEffort) ? desiredEffort : nil
         }
         if commandProvider != .openRouter || config.hasOpenRouterKey {
             config.commandProvider = commandProvider
-            config.commandModel = commandModel.trimmed.nonEmpty ?? commandProvider.defaultCommandModel
+            let trimmedModel = commandModel.trimmed
+            config.commandModel = trimmedModel.nonEmpty ?? commandProvider.defaultCommandModel
+            let desiredEffort = trimmedModel.isEmpty
+                ? commandProvider.defaultCommandReasoningEffort
+                : commandReasoningEffort
+            config.commandReasoningEffort = commandProvider.supportsEffort(desiredEffort) ? desiredEffort : nil
         }
         config.maxCommandSelectionCharacters = maxCommandSelection.flatMap { $0 > 0 ? $0 : nil }
+        config.claudeConfigDir = claudeConfigDir.trimmed
+        config.claudeBinaryPath = claudeBinaryPath.trimmed
         return config
     }
 
@@ -100,16 +139,21 @@ struct SettingsForm: Equatable {
         typed.transcriptionModel = transcriptionModel
         typed.cleanupModel = cleanupModel
         typed.commandModel = commandModel
+        typed.claudeConfigDir = claudeConfigDir
+        typed.claudeBinaryPath = claudeBinaryPath
         return typed == self
     }
 
-    /// A model left at the old provider's default follows the provider; one the user chose
-    /// stays.
+    /// A model left at the old provider's default or curated list follows the provider;
+    /// a custom model the user typed stays.
     private static func model(_ model: String, from old: LLMProvider, to new: LLMProvider,
                               _ defaultModel: KeyPath<LLMProvider, String>) -> String {
         guard old != new else { return model }
         let trimmed = model.trimmed
-        return trimmed.isEmpty || trimmed == old[keyPath: defaultModel] ? new[keyPath: defaultModel] : model
+        if trimmed.isEmpty || trimmed == old[keyPath: defaultModel] || old.containsCuratedModel(trimmed) {
+            return new[keyPath: defaultModel]
+        }
+        return model
     }
 }
 

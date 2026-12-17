@@ -131,6 +131,7 @@ final class PillLayoutTests: XCTestCase {
         let layout = PillLayout(scale: scale)
         return [(layout, .holding), (layout, .handsFree), (layout, .processing)]
             + reasonWidths.map { width in (PillLayout(scale: scale) { _ in width }, .failed("reason")) }
+            + reasonWidths.map { width in (PillLayout(scale: scale) { _ in width }, .confirmed("done")) }
     }
 
     private func geometry(of state: PillState) -> PillGeometry {

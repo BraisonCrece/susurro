@@ -93,24 +93,25 @@ struct GroqClient {
     }
 
     func pickSavedItem(instruction: String, catalog: DataCatalog, provider: LLMProvider = .groq,
-                       model: String) async throws -> String {
+                       model: String, reasoningEffort: ReasoningEffort? = nil) async throws -> String {
         try await chat(
             provider: provider,
             system: InsertPrompt.system,
             user: InsertPrompt.user(instruction: instruction, catalog: catalog),
-            model: model
+            model: model,
+            reasoningEffort: reasoningEffort
         )
     }
 
     /// The reply's text as the model writes it. Cancelling the task that iterates the stream
     /// cancels the request.
     func streamChat(provider: LLMProvider, system: String, user: String,
-                    model: String) -> AsyncThrowingStream<String, Error> {
+                    model: String, reasoningEffort: ReasoningEffort? = nil) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     let request = try makeChatRequest(provider: provider, model: model, system: system,
-                                                      user: user, stream: true)
+                                                      user: user, stream: true, reasoningEffort: reasoningEffort)
                     let (bytes, response) = try await session.bytes(for: request)
                     try await Self.readChatStream(bytes, response: response, provider: provider) {
                         continuation.yield($0)
@@ -281,6 +282,9 @@ struct GroqClient {
     // MARK: - Plumbing
 
     private func makeRequest(provider: LLMProvider, path: String, contentType: String) throws -> URLRequest {
+        guard provider != .claudeCode else {
+            throw ClientError.badResponse(provider)
+        }
         guard config.hasKey(for: provider) else {
             throw ClientError.missingApiKey(provider)
         }

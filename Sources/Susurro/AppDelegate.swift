@@ -47,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch state {
         case .holding, .handsFree: recordingIcon
         case .failed: errorIcon
-        case .idle, .processing, .answering: idleIcon
+        case .idle, .processing, .confirmed, .answering: idleIcon
         }
     }
 
@@ -69,6 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .processing: pill.showProcessing()
         case .failed(let reason):
             pill.showError(reason)
+            prewarmRecorder()
+        case .confirmed(let summary):
+            pill.showConfirmation(summary)
             prewarmRecorder()
         }
     }
@@ -337,7 +340,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .command:
             if let selection = directSelection {
                 send(.speechCaptured)
-                ask(recording, about: selection)
+                if config.commandProvider == .claudeCode {
+                    let field = FocusContext.read(includingText: false).field
+                    runClaudeCommand(recording, selection: selection, field: field)
+                } else {
+                    ask(recording, about: selection)
+                }
             } else {
                 resolveCommandSelectionAndRun(recording)
             }
@@ -367,11 +375,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch result {
             case .selected(let selection):
                 self.send(.speechCaptured)
-                self.ask(recording, about: selection)
+                if self.config.commandProvider == .claudeCode {
+                    self.runClaudeCommand(recording, selection: selection, field: field)
+                } else {
+                    self.ask(recording, about: selection)
+                }
             case .none:
-                // Nothing selected: the instruction may ask to insert a saved datum or snippet.
+                // Nothing selected: the instruction may ask to insert a saved datum/snippet or run an action.
                 self.send(.speechCaptured)
-                self.runCommand(recording, field: field)
+                if self.config.commandProvider == .claudeCode {
+                    self.runClaudeCommand(recording, selection: nil, field: field)
+                } else {
+                    self.runCommand(recording, field: field)
+                }
             case .forbidden:
                 recording.removeFile()
                 self.send(.reject("Campo protegido"))
@@ -425,13 +441,148 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// A question over the open card, about the same selection and the answers so far. It
-    /// reads no new selection and is always answered in the card.
+    /// reads no new selection and is always answered in the card (or confirms a completed action).
     private func followUp(_ recording: Recording) {
         guard let thread = answerThread else {
             recording.removeFile()
             return send(.finished)
         }
+        if let sessionID = thread.claudeSessionID {
+            followUpClaudeCommand(recording, thread: thread, sessionID: sessionID)
+            return
+        }
         stream(recording, in: thread, site: .readOnly, format: .plainText, router: SelectionReply.Router(inOpenCard: true))
+    }
+
+    private func runClaudeCommand(_ recording: Recording, selection: CommandSelection?, field: FieldKind) {
+        let pipeline = DictationPipeline(config: config)
+        let dataLocale = config.dataLocale
+        streamClaude(recording, pipeline: pipeline, selection: selection, field: field,
+                     thread: AnswerThread(selection: selection?.text), inOpenCard: false) { instruction in
+            let catalog: DataCatalog
+            if selection == nil {
+                let vault = (try? KeychainVault().load()) ?? Vault()
+                catalog = DataCatalog(vault: vault, locale: dataLocale)
+            } else {
+                catalog = DataCatalog(vault: Vault(), locale: dataLocale)
+            }
+            return (catalog, pipeline.runClaudeCommand(instruction: instruction, selection: selection, catalog: catalog))
+        }
+    }
+
+    private func followUpClaudeCommand(_ recording: Recording, thread: AnswerThread, sessionID: String) {
+        let pipeline = DictationPipeline(config: config)
+        let emptyCatalog = DataCatalog(vault: Vault(), locale: config.dataLocale)
+        streamClaude(recording, pipeline: pipeline, selection: nil, field: .unknown,
+                     thread: thread, inOpenCard: true) { instruction in
+            (emptyCatalog, pipeline.followUpClaudeCommand(sessionID: sessionID, instruction: instruction))
+        }
+    }
+
+    private func streamClaude(
+        _ recording: Recording,
+        pipeline: DictationPipeline,
+        selection: CommandSelection?,
+        field: FieldKind,
+        thread: AnswerThread,
+        inOpenCard: Bool,
+        events: @escaping @Sendable (String) -> (DataCatalog, AsyncThrowingStream<CommandReply.Event, Error>)
+    ) {
+        answerTask?.cancel()
+        answerTicket += 1
+        let ticket = answerTicket
+        answerTask = Task { [weak self] in
+            let instruction: String
+            do {
+                instruction = try await pipeline.transcribeInstruction(recording)
+            } catch {
+                self?.failClaude(Self.describe(error), inOpenCard: inOpenCard, of: ticket, error: error)
+                return
+            }
+            guard !instruction.isEmpty else {
+                if self?.answerTicket == ticket { self?.send(.finished) }
+                return
+            }
+            let (catalog, stream) = events(instruction)
+            var router = CommandReply.Router(catalog: catalog, inOpenCard: inOpenCard)
+            var context = ClaudeReplyContext(pipeline: pipeline, thread: thread, instruction: instruction,
+                                             selection: selection, catalog: catalog, field: field)
+            do {
+                for try await event in stream {
+                    let steps = router.handle(event)
+                    await self?.followClaude(steps, of: ticket, context: &context)
+                }
+                await self?.followClaude(router.finish(), of: ticket, context: &context)
+            } catch {
+                await self?.followClaude(router.fail(Self.describe(error)), of: ticket,
+                                         context: &context, error: error)
+            }
+        }
+    }
+
+    private struct ClaudeReplyContext {
+        let pipeline: DictationPipeline
+        var thread: AnswerThread
+        let instruction: String
+        let selection: CommandSelection?
+        let catalog: DataCatalog
+        let field: FieldKind
+    }
+
+    private func followClaude(_ steps: [CommandReply.Router.Step], of ticket: Int,
+                              context: inout ClaudeReplyContext, error: Error? = nil) async {
+        guard ticket == answerTicket, !(error is CancellationError) else { return }
+        for step in steps {
+            switch step {
+            case .rememberSession(let sid):
+                context.thread.claudeSessionID = sid
+                answerThread?.claudeSessionID = sid
+            case .openCard:
+                pill.showAnswer(instruction: context.instruction)
+                if answerThread == nil {
+                    answerThread = context.thread
+                } else {
+                    answerThread?.claudeSessionID = context.thread.claudeSessionID ?? answerThread?.claudeSessionID
+                }
+                answerThread?.ask(context.instruction)
+                send(.answerOpened)
+            case .appendToCard(let text):
+                pill.appendAnswer(text)
+                answerThread?.hear(text)
+            case .finishCard:
+                pill.finishAnswer()
+            case .failCard(let reason):
+                failClaude(reason, inOpenCard: true, of: ticket, error: error)
+            case .pasteReplacement(let text):
+                let format = context.selection?.format ?? .plainText
+                finish(with: await context.pipeline.deliverReplacement(text, as: format))
+            case .pasteSavedItem(let id):
+                finish(with: await context.pipeline.deliverSavedItem(id: id, catalog: context.catalog,
+                                                                     field: context.field))
+            case .confirm(let summary):
+                send(.confirmed(summary))
+            case .refuse(let reason):
+                failClaude(reason, inOpenCard: false, of: ticket, error: error)
+            case .noSavedData:
+                finish(with: .noSavedData)
+            }
+        }
+    }
+
+    private func failClaude(_ reason: String, inOpenCard: Bool, of ticket: Int, error: Error?) {
+        guard ticket == answerTicket, !(error is CancellationError) else { return }
+        if inOpenCard {
+            NSLog("[Susurro] Claude command failed: \(error?.localizedDescription ?? reason)")
+            pill.failAnswer(reason)
+            showLastError(reason)
+            send(.failed(reason))
+        } else {
+            if let error {
+                NSLog("[Susurro] Claude command failed: \(error.localizedDescription)")
+                showLastError(reason)
+            }
+            send(.failed(reason))
+        }
     }
 
     private func stream(_ recording: Recording, in thread: AnswerThread, site: SelectionSite,
@@ -571,6 +722,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return "\(provider.displayName) devolvió HTTP \(code)"
         case is URLError:
             return "Sin conexión con el servidor"
+        case let error as ClaudeCodeError:
+            return error.localizedDescription
         default:
             return error.localizedDescription
         }
