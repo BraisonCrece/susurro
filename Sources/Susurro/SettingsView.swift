@@ -61,7 +61,7 @@ struct GeneralSettings: View {
             Section("Sonido") {
                 Toggle(isOn: $form.pauseMediaWhileListening) {
                     Text("Pausar la música mientras hablas")
-                    Text("La música o el vídeo que suene se pausa mientras dictas y vuelve al terminar")
+                    Text("La música o el vídeo se pausa mientras dictas, esperas una respuesta o suena una pronunciación, y vuelve al terminar")
                 }
             }
 
@@ -69,7 +69,7 @@ struct GeneralSettings: View {
                 LabeledContent("Dictar", value: "⌥ derecho")
                 KeyboardShortcuts.Recorder(for: .commandMode) {
                     Text("Modo comando")
-                    Text("Transforma lo seleccionado con tu voz o escribe un dato guardado")
+                    Text("Transforma lo seleccionado, te dice cómo se pronuncia o escribe un dato guardado")
                 }
                 KeyboardShortcuts.Recorder(for: .pasteLastDictation) {
                     Text("Pegar último dictado")

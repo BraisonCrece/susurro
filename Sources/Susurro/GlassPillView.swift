@@ -58,6 +58,7 @@ struct GlassPillView: View {
             if let pose, let card = pose.card {
                 AnswerCard(answer: answer,
                            restingHeight: PillLayout.answerHeight(inCardOf: card.frame.height, showingFailure: answer.failure != nil),
+                           columnWidth: card.frame.width - 2 * PillLayout.cardSide,
                            level: level, rhythm: pace, waveStart: display.waveStart,
                            reducesMotion: display.reducesMotion, actions: actions)
                     .frame(width: card.frame.width, height: card.frame.height)

@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var playbackHold = PlaybackHold(media: MediaRemote()) { [unowned self] in
         config.pauseMediaWhileListening
     }
+    private var isQuiet = false
+    private lazy var pronouncer = makePronouncer()
 
     /// Sparkle only works inside an .app bundle; in development runs (`swift build` + bare
     /// binary) it stays unstarted and its menu item is a no-op.
@@ -96,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotkey.onCancel = { [weak self] in self?.send(.cancel) }
         hotkey.start()
         pill.onCloseAnswer = { [weak self] in self?.send(.answerClosed) }
+        pill.onVoiceControl = { [weak self] control in self?.control(control) }
         listenForRecalls()
         listenForCommandMode()
         prewarmRecorder()
@@ -154,7 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(disabled: version.map { "Susurro \($0)" } ?? "Susurro")
         menu.addItem(.separator())
         menu.addItem(disabled: "Mantén ⌥ derecho para dictar; un tap lo deja abierto")
-        menu.addItem(disabled: "⌥⇧Espacio responde sobre el texto seleccionado o lo transforma (Modo comando)")
+        menu.addItem(disabled: "⌥⇧Espacio responde sobre el texto seleccionado, lo transforma o lo pronuncia (Modo comando)")
         menu.addItem(disabled: "⌥ izquierdo cancela el dictado en curso")
         lastErrorItem.isEnabled = false
         lastErrorItem.isHidden = true
@@ -227,16 +230,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func send(_ event: DictationSession.Event) {
         let wasListening = session.state.isListening
         let effects = session.handle(event)
-        if session.state.isListening != wasListening { listeningChanged(to: session.state.isListening) }
+        if session.state.isListening, !wasListening { pronouncer.hush() }
+        quietChanged()
         for effect in effects { perform(effect) }
     }
 
-    private func listeningChanged(to isListening: Bool) {
+    /// What other apps play pauses while Susurro listens, waits for a command's reply or speaks.
+    private func quietChanged() {
+        let wantsQuiet = session.state.wantsQuiet || pronouncer.isBusy
+        guard wantsQuiet != isQuiet else { return }
+        isQuiet = wantsQuiet
         Task {
-            if isListening {
-                await playbackHold.listeningStarted()
+            if wantsQuiet {
+                await playbackHold.quietStarted()
             } else {
-                await playbackHold.listeningEnded()
+                await playbackHold.quietEnded()
             }
         }
     }
@@ -265,6 +273,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         answerTask?.cancel()
         answerTask = nil
         answerThread = nil
+        pronouncer.silence()
+    }
+
+    private func openAnswerCard(asking instruction: String) {
+        pronouncer.silence()
+        pill.showAnswer(instruction: instruction)
+        answerThread?.ask(instruction)
+        send(.answerOpened)
+    }
+
+    private func openPronunciationCard(_ pronunciation: Pronunciation, asking instruction: String) {
+        pill.showPronunciation(pronunciation, instruction: instruction)
+        answerThread?.ask(instruction)
+        answerThread?.hear(pronunciation.reply)
+        pronouncer.pronounce(pronunciation)
+        send(.answerOpened)
+    }
+
+    private func makePronouncer() -> Pronouncer {
+        let pronouncer = Pronouncer(voice: { [unowned self] in GeminiVoice(config: config) }, speaker: SystemSpeaker(),
+                                    describe: Self.describe) { [pill] voice, pronunciation in
+            pill.showVoice(voice, of: pronunciation)
+        }
+        pronouncer.onBusyChange = { [unowned self] _ in quietChanged() }
+        return pronouncer
+    }
+
+    private func control(_ voice: GlassPill.VoiceControl) {
+        switch voice {
+        case .playback: pronouncer.togglePlayback()
+        case .pace: pronouncer.togglePace()
+        case .retry: pronouncer.retry()
+        }
     }
 
     private func startMicrophone(for mode: SessionMode) {
@@ -538,14 +579,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 context.thread.claudeSessionID = sid
                 answerThread?.claudeSessionID = sid
             case .openCard:
-                pill.showAnswer(instruction: context.instruction)
-                if answerThread == nil {
-                    answerThread = context.thread
-                } else {
-                    answerThread?.claudeSessionID = context.thread.claudeSessionID ?? answerThread?.claudeSessionID
-                }
-                answerThread?.ask(context.instruction)
-                send(.answerOpened)
+                continueClaudeThread(context.thread)
+                openAnswerCard(asking: context.instruction)
             case .appendToCard(let text):
                 pill.appendAnswer(text)
                 answerThread?.hear(text)
@@ -559,6 +594,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .pasteSavedItem(let id):
                 finish(with: await context.pipeline.deliverSavedItem(id: id, catalog: context.catalog,
                                                                      field: context.field))
+            case .pronounce(let pronunciation):
+                continueClaudeThread(context.thread)
+                openPronunciationCard(pronunciation, asking: context.instruction)
             case .confirm(let summary):
                 send(.confirmed(summary))
             case .refuse(let reason):
@@ -566,6 +604,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .noSavedData:
                 finish(with: .noSavedData)
             }
+        }
+    }
+
+    private func continueClaudeThread(_ thread: AnswerThread) {
+        if answerThread == nil {
+            answerThread = thread
+        } else {
+            answerThread?.claudeSessionID = thread.claudeSessionID ?? answerThread?.claudeSessionID
         }
     }
 
@@ -632,10 +678,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch step {
             case .openCard:
                 guard let reply else { continue }
-                pill.showAnswer(instruction: reply.instruction)
                 answerThread = reply.thread
-                answerThread?.ask(reply.instruction)
-                send(.answerOpened)
+                openAnswerCard(asking: reply.instruction)
             case .appendToCard(let text):
                 pill.appendAnswer(text)
                 answerThread?.hear(text)
@@ -651,6 +695,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .paste(let text):
                 guard let reply else { continue }
                 finish(with: await reply.pipeline.deliverReplacement(text, as: reply.format))
+            case .pronounce(let pronunciation):
+                guard let reply else { continue }
+                answerThread = reply.thread
+                openPronunciationCard(pronunciation, asking: reply.instruction)
             case .fail(let reason):
                 NSLog("[Susurro] command failed: \(error?.localizedDescription ?? reason)")
                 showLastError(reason)
@@ -804,7 +852,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard playbackHold.isHolding else { return .terminateNow }
         Task {
-            await playbackHold.listeningEnded()
+            await playbackHold.quietEnded()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

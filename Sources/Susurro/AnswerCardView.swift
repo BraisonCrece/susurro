@@ -4,6 +4,9 @@ import SwiftUI
 struct PillCardActions {
     let copy: () -> Void
     let close: () -> Void
+    let playback: () -> Void
+    let pace: () -> Void
+    let retry: () -> Void
 }
 
 /// The answer card's content, laid out at the glass's frame as it moves.
@@ -12,6 +15,7 @@ struct AnswerCard: View {
     let answer: PillAnswer
     /// The answer's room once the card stops moving.
     let restingHeight: CGFloat
+    let columnWidth: CGFloat
     let level: PillLevel
     let rhythm: PillRhythm
     let waveStart: Date
@@ -24,7 +28,7 @@ struct AnswerCard: View {
             header
                 .frame(height: PillLayout.cardHeader)
             ZStack(alignment: .top) {
-                AnswerColumn(text: answer.text, restingHeight: restingHeight, onCopyAll: actions.copy)
+                content
                     .opacity(answer.isQuiet ? 0.35 : 1)
                     .animation(.easeOut(duration: 0.2), value: answer.isQuiet)
                     .id(answer.generation)
@@ -38,21 +42,33 @@ struct AnswerCard: View {
         }
         .padding(EdgeInsets(top: PillLayout.cardTop, leading: PillLayout.cardSide,
                             bottom: PillLayout.cardBottom, trailing: PillLayout.cardSide))
-        .foregroundStyle(ink)
+        .foregroundStyle(colorScheme.cardInk)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Respuesta de Susurro")
+        .accessibilityLabel(answer.pronunciation == nil ? "Respuesta de Susurro" : "Pronunciación")
+    }
+
+    @ViewBuilder private var content: some View {
+        if let pronunciation = answer.pronunciation {
+            if !answer.isHolding {
+                PronunciationBody(pronunciation: pronunciation, voice: answer.voice, columnWidth: columnWidth,
+                                  reducesMotion: reducesMotion, actions: actions)
+            }
+        } else {
+            AnswerColumn(text: answer.text, restingHeight: restingHeight, onCopyAll: actions.copy)
+        }
     }
 
     private var header: some View {
         HStack(spacing: 6) {
-            Image(systemName: "sparkles")
+            Image(systemName: answer.pronunciation == nil ? "sparkles" : "speaker.wave.2.fill")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.blue)
+                .contentTransition(.symbolEffect(.replace))
                 .frame(width: 13, height: 13)
             ZStack(alignment: .leading) {
                 Text(answer.instruction)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(mutedInk)
+                    .foregroundStyle(colorScheme.mutedCardInk)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .cardInkShadow()
@@ -76,13 +92,6 @@ struct AnswerCard: View {
         }
     }
 
-    private var ink: Color {
-        colorScheme == .dark ? .white : .black
-    }
-
-    private var mutedInk: Color {
-        colorScheme == .dark ? .white.opacity(0.72) : .black.opacity(0.55)
-    }
 }
 
 /// The pill's ink shadow, on dark glass only, as the mockup draws the card.
@@ -98,7 +107,7 @@ private struct CardInkShadow: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func cardInkShadow() -> some View {
         modifier(CardInkShadow())
     }
@@ -208,17 +217,13 @@ private struct CardButtonFace: View {
 
     var body: some View {
         configuration.label
-            .foregroundStyle(isHovered ? ink : ink.opacity(colorScheme == .dark ? 0.72 : 0.55))
-            .background(Circle().fill(ink.opacity(isHovered ? (colorScheme == .dark ? 0.1 : 0.06) : 0)))
+            .foregroundStyle(isHovered ? colorScheme.cardInk : colorScheme.mutedCardInk)
+            .background(Circle().fill(colorScheme.cardInk.opacity(isHovered ? (colorScheme == .dark ? 0.1 : 0.06) : 0)))
             .opacity(isEnabled ? 1 : 0.4)
             .scaleEffect(configuration.isPressed ? 0.9 : 1)
             .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
             .animation(.easeOut(duration: 0.12), value: isHovered)
             .onHover { isHovered = $0 }
-    }
-
-    private var ink: Color {
-        colorScheme == .dark ? .white : .black
     }
 }
 

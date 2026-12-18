@@ -65,16 +65,28 @@ final class GlassPill {
     private let display = PillDisplay()
     private let level = PillLevel()
     private let answer = PillAnswer()
-    private let cardLayout = PillLayout(scale: 1, measuringAnswer: AnswerMarkdown.size(of:width:))
+    private let cardLayout = PillLayout(scale: 1, measuringAnswer: AnswerMarkdown.size(of:width:),
+                                        measuringPronunciation: PronunciationText.size(of:width:))
     private let motion: PillMotionPreference
     private var lifecycle = PillLifecycle()
     /// The reader closed the card with × or Esc: whatever still feeds it should stop.
     var onCloseAnswer: (() -> Void)?
+    /// The reader asked the pronunciation's voice to play or stop, to change its pace, or to try again.
+    var onVoiceControl: ((VoiceControl) -> Void)?
+
+    enum VoiceControl {
+        case playback
+        case pace
+        case retry
+    }
 
     init(rhythm: PillRhythm = .live, motion: PillMotionPreference = .system) {
         self.motion = motion
         let actions = PillCardActions(copy: { [weak self] in self?.copyAnswer() },
-                                      close: { [weak self] in self?.closeFromTheCard() })
+                                      close: { [weak self] in self?.closeFromTheCard() },
+                                      playback: { [weak self] in self?.onVoiceControl?(.playback) },
+                                      pace: { [weak self] in self?.onVoiceControl?(.pace) },
+                                      retry: { [weak self] in self?.onVoiceControl?(.retry) })
         let host = NSHostingView(rootView: GlassPillView(display: display, level: level, rhythm: rhythm,
                                                          answer: answer, actions: actions))
         host.sizingOptions = []
@@ -119,6 +131,22 @@ final class GlassPill {
         guard replacing else { return }
         let generation = answer.generation
         after(AnswerCard.oldAnswerLeaves) { pill in pill.releaseAnswer(generation) }
+    }
+
+    /// Opens the card on a pronunciation, or shows it in the open card once the old answer has left.
+    func showPronunciation(_ pronunciation: Pronunciation, instruction: String) {
+        let replacing = lifecycle.showsCard
+        changeHeader { answer.pronounce(pronunciation, asked: instruction, holdingUntilTheOldAnswerLeaves: replacing) }
+        presentAnswer()
+        announce(pronunciation.text, priority: .medium)
+        guard replacing else { return }
+        let generation = answer.generation
+        after(AnswerCard.oldAnswerLeaves) { pill in pill.releaseAnswer(generation) }
+    }
+
+    func showVoice(_ voice: PillVoice, of pronunciation: Pronunciation) {
+        guard lifecycle.showsCard, answer.hear(voice, of: pronunciation) else { return }
+        if case .failed(let reason) = voice { announce("Error: \(reason)", priority: .high) }
     }
 
     func appendAnswer(_ text: String) {
@@ -176,11 +204,17 @@ final class GlassPill {
     /// While the answer streams in, the card keeps its width and only grows; once whole and
     /// shown, it settles into its size in one move.
     private func presentAnswer() {
+        show(.answering(answerCardSize))
+    }
+
+    private var answerCardSize: CGSize {
         let failing = answer.failure != nil
-        let size = answer.isComplete && !answer.isHolding
+        if let pronunciation = answer.pronunciation {
+            return cardLayout.pronunciationCardSize(pronunciation, showingFailure: failing)
+        }
+        return answer.isComplete && !answer.isHolding
             ? cardLayout.cardSize(answer: answer.text, showingFailure: failing)
             : cardLayout.streamingCardSize(answer: answer.text, showingFailure: failing, growingFrom: shownCard)
-        show(.answering(size))
     }
 
     private var shownCard: CGSize? {

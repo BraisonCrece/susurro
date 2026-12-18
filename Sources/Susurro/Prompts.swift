@@ -143,6 +143,7 @@ enum PromptBuilder {
             sections.append(followUpBlock)
         }
         sections.append(selectionAnswerBlock)
+        sections.append(pronounceRule)
         if !config.enforcedVocabulary.isEmpty {
             sections.append(vocabularyBlock(config.enforcedVocabulary))
         }
@@ -187,7 +188,7 @@ enum PromptBuilder {
     """
 
     private static let selectionEditableBlock = """
-    The selection sits in an editable field, so the marker is REPLACE or ANSWER:
+    The selection sits in an editable field, so the marker is REPLACE, ANSWER or PRONOUNCE:
     - REPLACE when <instruction> asks to change or transform the text: rewrite, correct, \
     shorten, reformat, or translate it, the translation then taking its place.
     - ANSWER when <instruction> asks about the text without asking to change it: what it \
@@ -208,7 +209,8 @@ enum PromptBuilder {
 
     private static let selectionReadOnlyBlock = """
     The selection is read-only (a message, a web page, a PDF) and cannot be changed, so the \
-    marker is always ANSWER, even when <instruction> asks to rewrite or translate the text.
+    marker is ANSWER, even when <instruction> asks to rewrite or translate the text, or \
+    PRONOUNCE when it asks to hear the text.
     """
 
     private static let selectionAnswerBlock = """
@@ -269,7 +271,8 @@ enum PromptBuilder {
         \(instruction)
         </instruction>
 
-        Start your final reply with DONE (followed by one short summary line) or ANSWER (followed by your reply).
+        Start your final reply with DONE (followed by one short summary line), ANSWER (followed by your reply) \
+        or PRONOUNCE <language> [SLOW] (followed by the text to speak and what it means).
         """
     }
 
@@ -330,9 +333,23 @@ enum PromptBuilder {
         (e.g. listing tasks), or clarification questions when an action is ambiguous. Brief and direct, \
         in <instruction>'s language, Markdown limited to bold and lists, no greetings or filler.
         """)
+        lines.append("- \(pronounceRule)")
         lines.append("- REFUSE: one short line explaining why the request could not be completed.")
         return lines.joined(separator: "\n")
     }
+
+    private static let pronounceRule = """
+    PRONOUNCE <language> [SLOW]: when <instruction> asks how something is pronounced or said, or \
+    to read it aloud: a word or text in <selected_text>, another form of it ("¿y en singular?"), or \
+    a word or phrase <instruction> names ("¿cómo se dice ardilla en alemán?"). <language> is the \
+    BCP 47 tag of the language the text is spoken in (de-DE, en-US, en-GB, fr-FR…): judge it from \
+    the text and its context, never from the language of <instruction>. Add SLOW when asked to \
+    say it slowly or more slowly. On the next line, ONLY the exact text to speak, as written in \
+    that language: selected text exactly as selected, and a noun asked for from another language \
+    with its article when the language has one ("das Eichhörnchen"). On the line after, what it \
+    means in <instruction>'s language as used in its context: a few words for a word or phrase, \
+    the whole translation for a sentence. No other lines and no Markdown.
+    """
 
     private static func contextBlock(_ context: String) -> String {
         """

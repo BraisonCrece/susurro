@@ -25,6 +25,14 @@ struct DictationSession {
             case .idle, .processing, .failed, .confirmed, .answering: false
             }
         }
+
+        /// Listening, or waiting for what a command answers, which may be a voice.
+        var wantsQuiet: Bool {
+            switch self {
+            case .holding, .handsFree, .processing(.command), .processing(.followUp): true
+            case .idle, .processing(.dictation), .failed, .confirmed, .answering: false
+            }
+        }
     }
 
     enum Deadline: Equatable {

@@ -12,7 +12,7 @@ final class PlaybackHold {
     private let media: any MediaControls
     private let isEnabled: () -> Bool
     private var take = 0
-    private var isListening = false
+    private var isQuiet = false
     private var pausedApp: String?
 
     init(media: any MediaControls, isEnabled: @escaping () -> Bool) {
@@ -24,22 +24,23 @@ final class PlaybackHold {
         pausedApp != nil
     }
 
-    func listeningStarted() async {
+    /// Susurro listens or speaks: what plays pauses until the quiet ends.
+    func quietStarted() async {
         take += 1
-        isListening = true
+        isQuiet = true
         guard !isHolding, isEnabled() else { return }
         await pauseWhatPlays(during: take)
     }
 
-    func listeningEnded() async {
-        isListening = false
+    func quietEnded() async {
+        isQuiet = false
         guard let pausedApp else { return }
         await resume(pausedApp, after: take)
     }
 
     private func pauseWhatPlays(during take: Int) async {
         guard let nowPlaying = await media.nowPlaying(), nowPlaying.isPlaying,
-              isStillListening(to: take) else { return }
+              isStillQuiet(during: take) else { return }
         media.pause()
         pausedApp = nowPlaying.bundleID
     }
@@ -51,8 +52,8 @@ final class PlaybackHold {
         if nowPlaying == .paused(app) { media.play() }
     }
 
-    private func isStillListening(to take: Int) -> Bool {
-        isListening && isLatest(take)
+    private func isStillQuiet(during take: Int) -> Bool {
+        isQuiet && isLatest(take)
     }
 
     private func isLatest(_ take: Int) -> Bool {

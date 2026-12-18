@@ -21,6 +21,8 @@ enum SelectionReply {
         case replace
         /// The reply is shown beside the selection, which stays untouched.
         case answer
+        /// The reply names a text to hear spoken; the selection stays untouched.
+        case pronounce(Pronunciation.Marker)
     }
 
     enum Event: Equatable {
@@ -66,22 +68,24 @@ enum SelectionReply {
                 lineStart = scalars.index(after: end)
                 lineEnd = scalars[lineStart...].firstIndex(of: "\n")
             }
+            let line = String(scalars[lineStart..<(lineEnd ?? scalars.endIndex)])
             // Case, spaces and brackets around the marker don't matter.
-            let key = String(scalars[lineStart..<(lineEnd ?? scalars.endIndex)])
-                .filter { !$0.isWhitespace }
-                .uppercased()
-            if lineEnd == nil, !atEnd, Self.markers.keys.contains(where: { $0.hasPrefix(key) }) {
+            let key = line.filter { !$0.isWhitespace }.uppercased()
+            if lineEnd == nil, !atEnd,
+               Self.markers.keys.contains(where: { $0.hasPrefix(key) }) || Pronunciation.Marker.couldStart(line) {
                 return []
             }
+            let body = lineEnd.map { String(scalars[scalars.index(after: $0)...]) } ?? ""
+            if let pronunciation = Pronunciation.Marker(line: line) { return start(.pronounce(pronunciation), text: body) }
             guard let mode = Self.markers[key] else { return start(.answer, text: pending) }
-            return start(mode, text: lineEnd.map { String(scalars[scalars.index(after: $0)...]) } ?? "")
+            return start(mode, text: body)
         }
 
         private mutating func start(_ marked: Mode, text: String) -> [Event] {
             decided = true
             pending = ""
-            // A read-only selection has nowhere to paste: whatever the model says, it is answered.
-            let mode = site == .readOnly ? .answer : marked
+            // A read-only selection has nowhere to paste: a rewrite of it is answered.
+            let mode = site == .readOnly && marked == .replace ? .answer : marked
             return text.isEmpty ? [.mode(mode)] : [.mode(mode), .text(text)]
         }
     }
@@ -95,12 +99,13 @@ enum SelectionReply {
             case finishCard
             case failCard(String)
             case paste(String)
+            case pronounce(Pronunciation)
             case fail(String)
         }
 
         private let inOpenCard: Bool
         private var mode: Mode?
-        private var rewrite = ""
+        private var body = ""
 
         /// A follow-up's card is already open, so even its early failures show there.
         init(inOpenCard: Bool = false) {
@@ -115,7 +120,7 @@ enum SelectionReply {
             case .text(let text) where mode == .answer:
                 return [.appendToCard(text)]
             case .text(let text):
-                rewrite += text
+                body += text
                 return []
             }
         }
@@ -124,8 +129,11 @@ enum SelectionReply {
             switch mode {
             case .answer: return [.finishCard]
             case .replace:
-                if let text = DictationPipeline.normalizeCommandOutput(rewrite) { return [.paste(text)] }
+                if let text = DictationPipeline.normalizeCommandOutput(body) { return [.paste(text)] }
                 return fail(DictationPipeline.EmptyRefinement().localizedDescription)
+            case .pronounce(let marker):
+                if let pronunciation = Pronunciation(marker, body: body) { return [.pronounce(pronunciation)] }
+                return fail(Pronunciation.nothingToSpeak)
             case nil: return fail(DictationPipeline.EmptyRefinement().localizedDescription)
             }
         }

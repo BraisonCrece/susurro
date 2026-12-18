@@ -274,6 +274,9 @@ final class ClaudeCodeTests: XCTestCase {
             ("REPLACE\nHello world", .readOnly, [.mode(.answer), .text("Hello world")]),
             ("REPLACE\nHello world", nil, [.mode(.needsSelection)]),
             ("ANSWER\n**Dos** puntos", nil, [.mode(.answer), .text("**Dos** puntos")]),
+            ("ANSWER:\n**Dos** puntos", nil, [.mode(.answer), .text("**Dos** puntos")]),
+            ("REPLACE:\nHello world", .editable, [.mode(.replace), .text("Hello world")]),
+            ("[ANSWER]:\nHola", nil, [.mode(.answer), .text("Hola")]),
             ("DONE\n#148 creada en whitebox", nil, [.mode(.done), .text("#148 creada en whitebox")]),
             ("DONE #42 → Hecha", nil, [.mode(.done), .text("#42 → Hecha")]),
             ("INSERT email.0", nil, [.mode(.insert(id: "email.0")), .text("email.0")]),
@@ -287,6 +290,13 @@ final class ClaudeCodeTests: XCTestCase {
             let raw = scalars.flatMap { parser.feed($0) } + parser.finish()
             XCTAssertEqual(mergeText(raw), expected, "failed for \(reply.debugDescription)")
         }
+    }
+
+    func testAMarkerClosedWithAColonStreamsTheAnswerAsItArrives() {
+        var parser = CommandReply.Parser(site: .readOnly)
+        XCTAssertEqual(parser.feed("ANSWER:"), [])
+        XCTAssertEqual(parser.feed("\n**Kapital"), [.mode(.answer), .text("**Kapital")])
+        XCTAssertEqual(parser.feed("maßnahmen**"), [.text("maßnahmen**")])
     }
 
     func testParserDiscardsPreToolNarrationAndFallsBackSafelyForUnmarkedFinalText() {

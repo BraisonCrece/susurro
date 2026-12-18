@@ -3,6 +3,7 @@ import Foundation
 /// OpenAI-compatible client:
 /// 1. Whisper Large v3 on Groq for transcription.
 /// 2. Chat completions on Groq or OpenRouter for dictation cleanup and command mode.
+/// 3. Speech on OpenRouter, for the pronunciations Command Mode plays.
 struct GroqClient {
     enum ClientError: LocalizedError, Equatable {
         case missingApiKey(LLMProvider)
@@ -144,6 +145,34 @@ struct GroqClient {
             reasoningEffort: groqReasoningEffort
         ))
         return request
+    }
+
+    func speech(text: String, instructions: String, model: String, voice: String) async throws -> Data {
+        try await send(makeSpeechRequest(text: text, instructions: instructions, model: model, voice: voice),
+                       provider: .openRouter)
+    }
+
+    func makeSpeechRequest(text: String, instructions: String, model: String, voice: String) throws -> URLRequest {
+        var request = try makeRequest(provider: .openRouter, path: "audio/speech", contentType: "application/json")
+        request.timeoutInterval = Self.speechTimeout
+        request.httpBody = try JSONEncoder().encode(SpeechRequest(model: model, input: text, voice: voice,
+                                                                  responseFormat: "wav", instructions: instructions))
+        return request
+    }
+
+    private static let speechTimeout: TimeInterval = 30
+
+    private struct SpeechRequest: Encodable {
+        let model: String
+        let input: String
+        let voice: String
+        let responseFormat: String
+        let instructions: String
+
+        private enum CodingKeys: String, CodingKey {
+            case model, input, voice, instructions
+            case responseFormat = "response_format"
+        }
     }
 
     private func chat(provider: LLMProvider, system: String, user: String, model: String,

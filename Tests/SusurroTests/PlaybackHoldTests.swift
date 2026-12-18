@@ -11,10 +11,10 @@ final class PlaybackHoldTests: XCTestCase {
 
     func testWhatPlaysPausesWhileListeningAndResumesWhenListeningEnds() async {
         media.current = .playing(spotify)
-        await hold.listeningStarted()
+        await hold.quietStarted()
         XCTAssertEqual(media.commands, [.pause])
         XCTAssertEqual(media.current, .paused(spotify))
-        await hold.listeningEnded()
+        await hold.quietEnded()
         XCTAssertEqual(media.commands, [.pause, .play])
         XCTAssertEqual(media.current, .playing(spotify))
         XCTAssertFalse(hold.isHolding)
@@ -22,24 +22,24 @@ final class PlaybackHoldTests: XCTestCase {
 
     func testWhatWasAlreadyPausedStaysPaused() async {
         media.current = .paused(spotify)
-        await hold.listeningStarted()
-        await hold.listeningEnded()
+        await hold.quietStarted()
+        await hold.quietEnded()
         XCTAssertEqual(media.commands, [])
         XCTAssertEqual(media.current, .paused(spotify))
     }
 
     func testAFailedReadNeitherPausesNorPlays() async {
         media.current = nil
-        await hold.listeningStarted()
-        await hold.listeningEnded()
+        await hold.quietStarted()
+        await hold.quietEnded()
         XCTAssertEqual(media.commands, [])
     }
 
     func testAFailedReadAtTheEndLetsGoWithoutPlaying() async {
         media.current = .playing(spotify)
-        await hold.listeningStarted()
+        await hold.quietStarted()
         media.current = nil
-        await hold.listeningEnded()
+        await hold.quietEnded()
         XCTAssertEqual(media.commands, [.pause])
         XCTAssertFalse(hold.isHolding)
     }
@@ -47,9 +47,9 @@ final class PlaybackHoldTests: XCTestCase {
     func testATakeThatEndsBeforeTheReadAnswersPausesNothing() async {
         media.current = .playing(spotify)
         media.answersLater = true
-        let started = Task { await hold.listeningStarted() }
+        let started = Task { await hold.quietStarted() }
         await media.untilAsked()
-        await settle(Task { await hold.listeningEnded() })
+        await settle(Task { await hold.quietEnded() })
         media.answer()
         await settle(started)
         XCTAssertEqual(media.commands, [])
@@ -58,36 +58,36 @@ final class PlaybackHoldTests: XCTestCase {
 
     func testOnlyTheAppItPausedIsPlayedAgain() async {
         media.current = .playing(spotify)
-        await hold.listeningStarted()
+        await hold.quietStarted()
         media.current = .paused(browser)
-        await hold.listeningEnded()
+        await hold.quietEnded()
         XCTAssertEqual(media.commands, [.pause])
         XCTAssertEqual(media.current, .paused(browser))
     }
 
     func testWhatIsPlayingAgainByTheEndIsLeftAlone() async {
         media.current = .playing(spotify)
-        await hold.listeningStarted()
+        await hold.quietStarted()
         media.current = .playing(spotify)
-        await hold.listeningEnded()
+        await hold.quietEnded()
         XCTAssertEqual(media.commands, [.pause])
         XCTAssertFalse(hold.isHolding)
     }
 
     func testATakeStartedBeforeTheResumeKeepsThePauseUntilItEnds() async {
         media.current = .playing(spotify)
-        await hold.listeningStarted()
+        await hold.quietStarted()
         media.answersLater = true
-        let ended = Task { await hold.listeningEnded() }
+        let ended = Task { await hold.quietEnded() }
         await media.untilAsked()
-        await settle(Task { await hold.listeningStarted() })
+        await settle(Task { await hold.quietStarted() })
         media.answer()
         await settle(ended)
         XCTAssertEqual(media.commands, [.pause])
         XCTAssertTrue(hold.isHolding)
 
         media.answersLater = false
-        await hold.listeningEnded()
+        await hold.quietEnded()
         XCTAssertEqual(media.commands, [.pause, .play])
         XCTAssertEqual(media.reads, 3)
     }
@@ -95,34 +95,34 @@ final class PlaybackHoldTests: XCTestCase {
     func testAQuickRetakePausesOnceAndResumesOnce() async {
         media.current = .playing(spotify)
         media.answersLater = true
-        let first = Task { await hold.listeningStarted() }
+        let first = Task { await hold.quietStarted() }
         await media.untilAsked()
-        await settle(Task { await hold.listeningEnded() })
-        let second = Task { await hold.listeningStarted() }
+        await settle(Task { await hold.quietEnded() })
+        let second = Task { await hold.quietStarted() }
         await media.untilAsked(times: 2)
         media.answer()
         await settle(first, second)
         XCTAssertEqual(media.commands, [.pause])
 
         media.answersLater = false
-        await hold.listeningEnded()
+        await hold.quietEnded()
         XCTAssertEqual(media.commands, [.pause, .play])
     }
 
     func testTurnedOffItNeitherReadsNorCommands() async {
         enabled = false
         media.current = .playing(spotify)
-        await hold.listeningStarted()
-        await hold.listeningEnded()
+        await hold.quietStarted()
+        await hold.quietEnded()
         XCTAssertEqual(media.reads, 0)
         XCTAssertEqual(media.commands, [])
     }
 
     func testTurningItOffMidTakeStillResumesWhatItPaused() async {
         media.current = .playing(spotify)
-        await hold.listeningStarted()
+        await hold.quietStarted()
         enabled = false
-        await hold.listeningEnded()
+        await hold.quietEnded()
         XCTAssertEqual(media.commands, [.pause, .play])
     }
 

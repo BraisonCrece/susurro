@@ -18,6 +18,8 @@ enum CommandReply {
         case missing
         /// Could not perform the instruction; show a brief notice pill.
         case refuse
+        /// Speak a text aloud in the card, in the marked language and pace.
+        case pronounce(Pronunciation.Marker)
     }
 
     enum Event: Equatable, Sendable {
@@ -147,8 +149,11 @@ enum CommandReply {
 
         private func couldBeMarkerLine(_ trimmed: String) -> Bool {
             let upper = trimmed.uppercased()
-            let compact = upper.filter { !$0.isWhitespace }
-            if Self.exactMarkers.keys.contains(where: { $0.hasPrefix(compact) }) {
+            let key = Self.markerKey(trimmed)
+            if Self.exactMarkers.keys.contains(where: { $0.hasPrefix(key) }) {
+                return true
+            }
+            if Pronunciation.Marker.couldStart(trimmed) {
                 return true
             }
             let stripped = stripOuterBrackets(upper)
@@ -164,9 +169,11 @@ enum CommandReply {
         }
 
         private func parseMarkerLine(_ trimmed: String) -> (Mode, String?)? {
-            let compact = trimmed.filter { !$0.isWhitespace }.uppercased()
-            if let exact = Self.exactMarkers[compact] {
+            if let exact = Self.exactMarkers[Self.markerKey(trimmed)] {
                 return (exact, nil)
+            }
+            if let pronunciation = Pronunciation.Marker(line: trimmed) {
+                return (.pronounce(pronunciation), nil)
             }
             let unwrapped = stripOuterBrackets(trimmed)
             let upper = unwrapped.uppercased()
@@ -182,6 +189,12 @@ enum CommandReply {
                 return (entry.mode(payload), payload.isEmpty ? nil : payload)
             }
             return nil
+        }
+
+        /// A marker alone on its line: case, spaces and the colon Claude often closes it with don't matter.
+        private static func markerKey(_ line: String) -> String {
+            let compact = line.filter { !$0.isWhitespace }.uppercased()
+            return compact.hasSuffix(":") ? String(compact.dropLast()) : compact
         }
 
         private func stripOuterBrackets(_ text: String) -> String {
@@ -232,6 +245,7 @@ enum CommandReply {
             case failCard(String)
             case pasteReplacement(String)
             case pasteSavedItem(id: String)
+            case pronounce(Pronunciation)
             case confirm(String)
             case refuse(String)
             case noSavedData
@@ -297,6 +311,9 @@ enum CommandReply {
             case .refuse:
                 let reason = Self.cleanSummary(buffer, fallback: "No se pudo completar la acción")
                 return inOpenCard ? [.failCard(reason)] : [.refuse(reason)]
+            case .pronounce(let marker):
+                if let pronunciation = Pronunciation(marker, body: buffer) { return [.pronounce(pronunciation)] }
+                return fail(Pronunciation.nothingToSpeak)
             case nil:
                 return fail(DictationPipeline.EmptyRefinement().localizedDescription)
             }

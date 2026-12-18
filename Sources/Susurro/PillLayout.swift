@@ -100,9 +100,12 @@ struct PillLayout {
     static let cardHeaderGap: CGFloat = 6
     static let cardLine: CGFloat = 20
     static let cardFailureGap: CGFloat = 8
+    static let playerGap: CGFloat = 12
+    static let player: CGFloat = 32
     static let answerTextWidth = cardWidths.upperBound - 2 * cardSide
 
     private static let cardWidths: ClosedRange<CGFloat> = 260...440
+    private static let pronunciationWidths: ClosedRange<CGFloat> = 320...cardWidths.upperBound
     private static let cardMaxHeight: CGFloat = 360
     private static let thickness: CGFloat = 32
     private static let restingHeight: CGFloat = 14
@@ -125,13 +128,16 @@ struct PillLayout {
     let scale: CGFloat
     private let measure: (String) -> CGFloat
     private let measureAnswer: (String, CGFloat) -> CGSize
+    private let measurePronunciation: (Pronunciation, CGFloat) -> CGSize
 
-    /// `measuringAnswer` lays an answer out in a text column of the given width.
+    /// `measuringAnswer` and `measuringPronunciation` lay their text out in a column of the given width.
     init(scale: CGFloat, measuring measure: @escaping (String) -> CGFloat = { _ in 0 },
-         measuringAnswer measureAnswer: @escaping (String, CGFloat) -> CGSize = { _, _ in .zero }) {
+         measuringAnswer measureAnswer: @escaping (String, CGFloat) -> CGSize = { _, _ in .zero },
+         measuringPronunciation measurePronunciation: @escaping (Pronunciation, CGFloat) -> CGSize = { _, _ in .zero }) {
         self.scale = scale
         self.measure = measure
         self.measureAnswer = measureAnswer
+        self.measurePronunciation = measurePronunciation
     }
 
     static func panelOrigin(onScreenWithVisibleFrame visible: CGRect) -> CGPoint {
@@ -181,6 +187,16 @@ struct PillLayout {
         let text = measureAnswer(answer, Self.answerTextWidth)
         return CGSize(width: Self.cardWidths.upperBound,
                       height: max(cardHeight(holding: text, showingFailure: showingFailure), shown?.height ?? 0))
+    }
+
+    /// A pronunciation's card hugs its text, with the player under it.
+    func pronunciationCardSize(_ pronunciation: Pronunciation, showingFailure: Bool) -> CGSize {
+        let natural = measurePronunciation(pronunciation, Self.answerTextWidth)
+        let width = min(max(evenWidth(natural.width) + 2 * Self.cardSide, Self.pronunciationWidths.lowerBound),
+                        Self.pronunciationWidths.upperBound)
+        let text = measurePronunciation(pronunciation, width - 2 * Self.cardSide)
+        let height = Self.cardChrome(showingFailure: showingFailure) + text.height.rounded(.up) + Self.playerGap + Self.player
+        return CGSize(width: width, height: min(height, Self.cardMaxHeight))
     }
 
     /// The room a card of this height leaves its answer, under the header and above the failure line.

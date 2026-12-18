@@ -331,6 +331,19 @@ final class DictationSessionTests: XCTestCase {
         }
     }
 
+    func testItWantsQuietWhileListeningAndWhileACommandIsAnswered() {
+        for mode in [SessionMode.dictation, .command, .followUp] {
+            XCTAssertTrue(DictationSession.State.holding(mode).wantsQuiet, "holding \(mode)")
+            XCTAssertTrue(DictationSession.State.handsFree(mode).wantsQuiet, "hands-free \(mode)")
+        }
+        XCTAssertTrue(DictationSession.State.processing(.command).wantsQuiet)
+        XCTAssertTrue(DictationSession.State.processing(.followUp).wantsQuiet)
+        for state in [DictationSession.State.processing(.dictation), .idle, .failed(reason), .confirmed("#42 → Hecha"),
+                      .answering] {
+            XCTAssertFalse(state.wantsQuiet, "\(state)")
+        }
+    }
+
     func testAConfirmationShowsForTwoPointSixSecondsThenGoesIdleAndAllowsInterruption() {
         var dictation = StagedDictation()
         dictation.holdCommand(for: 1)
