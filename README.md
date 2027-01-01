@@ -94,14 +94,20 @@ values. The values are kept in the macOS Keychain and pasted locally, marked so 
 managers don't record them. Unlike dictations, they are not kept for ⌃⇧V.
 
 Want Command Mode to run external actions (like creating or updating tasks in MLog, with or
-without selected text)? Choose **Claude Code** as the provider in **Ajustes… › Modelos**:
-- Susurro invokes your local `claude` CLI directly using your subscription (no API key needed
-  for Command Mode).
-- Pick **Por defecto (`~/.claude`)** or a dedicated **Carpeta propia (`~/.config/susurro/claude`)**
-  to isolate your personal Claude account and MCP servers, sign in from Settings, and connect
-  MLog in one click.
-- Completed actions show a brief green confirmation pill (e.g. `✓ #148 creada en whitebox`),
-  while queries and ambiguous requests open the answer card with voice follow-up (`--resume`).
+without selected text)? MCP servers work with **OpenRouter**, **Groq**, and **Claude Code** in
+**Ajustes… › Modelos › Modo comando**:
+- With **OpenRouter** or **Groq**, Susurro connects directly to your configured MCP servers
+  (stdio or Streamable HTTP), runs the tool-calling loop with the selected model (including
+  Gemini models on OpenRouter), and keeps voice follow-up working in the answer card. Connect
+  MLog in one click from Settings, reuse servers already registered in your dedicated
+  `~/.config/susurro/claude/.claude.json`, or declare additional servers under `mcpServers` in
+  `~/.config/susurro/config.json`.
+- With **Claude Code**, Susurro invokes your local `claude` CLI directly using your subscription
+  (no API key needed for Command Mode), with **Por defecto (`~/.claude`)** or a dedicated
+  **Carpeta propia (`~/.config/susurro/claude`)** to isolate your personal account and MCPs.
+- In both modes, completed actions show a brief green confirmation pill (e.g.
+  `✓ #148 creada en whitebox`), while queries and ambiguous requests open the answer card with
+  voice follow-up.
 
 Lost a dictation because no text field had focus? Click into one and press **⌃⇧V**:
 Susurro pastes your last dictation there and leaves it on your clipboard, so you can paste

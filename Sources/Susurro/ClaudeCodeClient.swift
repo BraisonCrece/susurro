@@ -116,6 +116,23 @@ enum ClaudeCodeCLI {
         return firstExecutable(in: candidates, fileManager: fileManager)
     }
 
+    /// Resolves an arbitrary executable command (path, `~/...`, or bare binary name) against
+    /// the enriched GUI PATH.
+    static func resolveExecutable(_ command: String,
+                                  environment: [String: String] = ProcessInfo.processInfo.environment,
+                                  fileManager: FileManager = .default) -> URL? {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let home = homeDirectory(in: environment)
+        if trimmed.contains("/") || trimmed.hasPrefix("~") {
+            let expanded = expandTilde(trimmed, home: home)
+            return fileManager.isExecutableFile(atPath: expanded) ? URL(fileURLWithPath: expanded) : nil
+        }
+        let enriched = processEnvironment(configDir: nil, base: environment)
+        let candidates = pathEntries(in: enriched).map { "\($0)/\(trimmed)" }
+        return firstExecutable(in: candidates, fileManager: fileManager)
+    }
+
     static func expandedConfigDir(_ raw: String,
                                   environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -222,4 +222,13 @@ final class SettingsFormTests: XCTestCase {
         XCTAssertEqual(form.commandModel, Config.defaultCleanupModel)
         XCTAssertNil(form.commandReasoningEffort)
     }
+
+    func testMCPServersApplyAndSaveImmediately() {
+        var form = SettingsForm(saved)
+        let mlog = MCPServerConfig(type: "stdio", command: "/opt/homebrew/bin/mlog", args: ["mcp"])
+        form.mcpServers["mlog"] = mlog
+
+        XCTAssertFalse(form.differsOnlyInText(from: SettingsForm(saved)))
+        XCTAssertEqual(form.applied(to: saved).mcpServers, ["mlog": mlog])
+    }
 }

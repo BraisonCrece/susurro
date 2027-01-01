@@ -155,11 +155,15 @@ struct AnswerThread: Equatable {
 
     let selection: String?
     var claudeSessionID: String?
+    /// True when the card was opened through the unified Command Mode protocol (API + MCP),
+    /// so voice follow-ups keep MCP tool access and DONE/ANSWER/PRONOUNCE markers.
+    var usesCommandProtocol: Bool
     private(set) var turns: [Turn] = []
 
-    init(selection: String? = nil, claudeSessionID: String? = nil) {
+    init(selection: String? = nil, claudeSessionID: String? = nil, usesCommandProtocol: Bool = false) {
         self.selection = selection
         self.claudeSessionID = claudeSessionID
+        self.usesCommandProtocol = usesCommandProtocol
     }
 
     mutating func ask(_ question: String) {

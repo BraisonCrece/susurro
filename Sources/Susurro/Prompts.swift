@@ -221,20 +221,95 @@ enum PromptBuilder {
     - No greetings, preambles, or filler such as "Aquí tienes" or "Here you go".
     """
 
-    // MARK: - Claude Code Command Mode
+    // MARK: - Unified Command Mode (Claude Code & API + MCP)
 
     static func claudeCommandSystemPrompt(config: Config, hasSelection: Bool, site: SelectionSite?,
                                           hasSavedItems: Bool, followingUp: Bool = false,
+                                          mcpInstructions: [MCPHub.ServerInstruction] = [],
+                                          mcpFailures: [MCPHub.ConnectionFailure] = [],
                                           now: Date = Date(), timeZone: TimeZone = .current) -> String {
         var sections = [
             claudeBaseBlock(now: now, timeZone: timeZone),
             claudeMarkersBlock(hasSelection: hasSelection, site: site, hasSavedItems: hasSavedItems,
                                followingUp: followingUp),
         ]
+        if !mcpInstructions.isEmpty {
+            sections.append(mcpInstructionsBlock(mcpInstructions))
+        }
+        if !mcpFailures.isEmpty {
+            sections.append(mcpFailuresBlock(mcpFailures))
+        }
         if !config.enforcedVocabulary.isEmpty {
             sections.append(vocabularyBlock(config.enforcedVocabulary))
         }
         return sections.joined(separator: "\n\n")
+    }
+
+    static func apiCommandFollowUpMessages(config: Config, thread: AnswerThread, instruction: String,
+                                           mcpInstructions: [MCPHub.ServerInstruction] = [],
+                                           mcpFailures: [MCPHub.ConnectionFailure] = [],
+                                           now: Date = Date(), timeZone: TimeZone = .current) -> [GroqClient.ChatMessage] {
+        let system = claudeCommandSystemPrompt(
+            config: config,
+            hasSelection: thread.selection != nil,
+            site: thread.selection != nil ? .readOnly : nil,
+            hasSavedItems: false,
+            followingUp: true,
+            mcpInstructions: mcpInstructions,
+            mcpFailures: mcpFailures,
+            now: now,
+            timeZone: timeZone
+        )
+        var messages: [GroqClient.ChatMessage] = [.system(system)]
+        for (index, turn) in thread.turns.enumerated() {
+            let userContent: String
+            if index == 0, let selection = thread.selection {
+                userContent = """
+                <selected_text site="read-only">
+                \(selection)
+                </selected_text>
+
+                <instruction>
+                \(turn.question)
+                </instruction>
+                """
+            } else {
+                userContent = """
+                <instruction>
+                \(turn.question)
+                </instruction>
+                """
+            }
+            messages.append(.user(userContent))
+            if !turn.answer.isEmpty {
+                messages.append(.assistant(turn.answer))
+            }
+        }
+        messages.append(.user(claudeFollowUpUserMessage(instruction: instruction)))
+        return messages
+    }
+
+    private static func mcpInstructionsBlock(_ entries: [MCPHub.ServerInstruction]) -> String {
+        let blocks = entries.map { entry in
+            """
+            <mcp_server name="\(entry.serverName)">
+            \(entry.instructions)
+            </mcp_server>
+            """
+        }.joined(separator: "\n\n")
+        return """
+        Connected MCP server instructions (when an external tool asks for a source/context, identify it as "susurro"):
+        \(blocks)
+        """
+    }
+
+    private static func mcpFailuresBlock(_ failures: [MCPHub.ConnectionFailure]) -> String {
+        let lines = failures.map { "- \($0.serverName): \($0.message)" }.joined(separator: "\n")
+        return """
+        Unavailable MCP servers (failed to connect):
+        \(lines)
+        If <instruction> requires one of these unavailable servers, reply with REFUSE and a brief explanation.
+        """
     }
 
     static func claudeCommandUserMessage(instruction: String, selection: CommandSelection?,

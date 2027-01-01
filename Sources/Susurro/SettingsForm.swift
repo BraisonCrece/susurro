@@ -56,6 +56,7 @@ struct SettingsForm: Equatable {
     var maxCommandSelection: Int?
     var claudeConfigDir: String
     var claudeBinaryPath: String
+    var mcpServers: [String: MCPServerConfig]
 
     var claudeConfigChoice: ClaudeConfigChoice {
         let trimmed = claudeConfigDir.trimmed
@@ -86,6 +87,7 @@ struct SettingsForm: Equatable {
         maxCommandSelection = config.maxCommandSelectionCharacters
         claudeConfigDir = config.claudeConfigDir
         claudeBinaryPath = config.claudeBinaryPath
+        mcpServers = config.mcpServers
     }
 
     /// The config to save over `saved`. Pasted keys lose the whitespace that would break the
@@ -127,6 +129,7 @@ struct SettingsForm: Equatable {
         config.maxCommandSelectionCharacters = maxCommandSelection.flatMap { $0 > 0 ? $0 : nil }
         config.claudeConfigDir = claudeConfigDir.trimmed
         config.claudeBinaryPath = claudeBinaryPath.trimmed
+        config.mcpServers = mcpServers
         return config
     }
 

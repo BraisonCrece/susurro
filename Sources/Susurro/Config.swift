@@ -208,6 +208,9 @@ struct Config: Equatable {
     /// from `~/.claude`. Empty uses Claude Code's default directory.
     var claudeConfigDir: String = ""
     var claudePermissionMode: ClaudePermissionMode = .bypassPermissions
+    /// Optional MCP servers configured directly in Susurro's `config.json` (used by API
+    /// providers Groq / OpenRouter alongside any servers in a dedicated `claudeConfigDir`).
+    var mcpServers: [String: MCPServerConfig] = [:]
     /// ISO codes of the languages the user dictates in, ordered by preference. Empty means
     /// unconstrained auto-detection. With several, the transcriber auto-detects and the
     /// refiner normalizes any out-of-list language misdetection (such as Galician or Portuguese
@@ -349,6 +352,7 @@ struct Config: Equatable {
         var claudeBinaryPath: String?
         var claudeConfigDir: String?
         var claudePermissionMode: ClaudePermissionMode?
+        var mcpServers: [String: MCPServerConfig]?
         /// Legacy single-language key, read for migration and no longer written.
         var language: String?
         var languages: [String]?
@@ -379,6 +383,7 @@ struct Config: Equatable {
             claudeBinaryPath: claudeBinaryPath.isEmpty ? nil : claudeBinaryPath,
             claudeConfigDir: claudeConfigDir.isEmpty ? nil : claudeConfigDir,
             claudePermissionMode: claudePermissionMode == .bypassPermissions ? nil : claudePermissionMode,
+            mcpServers: mcpServers.isEmpty ? nil : mcpServers,
             language: nil,
             languages: languages.isEmpty ? nil : languages,
             systemPrompt: systemPrompt == Self.defaultSystemPrompt ? nil : systemPrompt,
@@ -422,6 +427,7 @@ struct Config: Equatable {
             claudeBinaryPath: stored.claudeBinaryPath ?? "",
             claudeConfigDir: stored.claudeConfigDir ?? "",
             claudePermissionMode: stored.claudePermissionMode ?? .bypassPermissions,
+            mcpServers: stored.mcpServers ?? [:],
             languages: stored.languages ?? legacyLanguage ?? [],
             systemPrompt: stored.systemPrompt ?? defaultSystemPrompt,
             useCursorContext: stored.useCursorContext ?? true,

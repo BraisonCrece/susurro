@@ -139,6 +139,145 @@ struct DictationPipeline {
         }
     }
 
+    // MARK: - API Command Mode with MCP
+
+    func runAPICommand(instruction: String, selection: CommandSelection?,
+                       catalog: DataCatalog, mcpServers: [String: MCPServerConfig],
+                       client: GroqClient? = nil,
+                       environment: [String: String] = ProcessInfo.processInfo.environment)
+        -> AsyncThrowingStream<CommandReply.Event, Error> {
+        let config = self.config
+        let apiClient = client ?? GroqClient(config: config)
+        return runAPICommandStream(site: selection?.site, mcpServers: mcpServers,
+                                   client: apiClient, environment: environment) { hub in
+            let system = PromptBuilder.claudeCommandSystemPrompt(
+                config: config,
+                hasSelection: selection != nil,
+                site: selection?.site,
+                hasSavedItems: !catalog.isEmpty,
+                followingUp: false,
+                mcpInstructions: hub.serverInstructions,
+                mcpFailures: hub.failures
+            )
+            let user = PromptBuilder.claudeCommandUserMessage(instruction: instruction,
+                                                              selection: selection,
+                                                              catalog: catalog)
+            return [.system(system), .user(user)]
+        }
+    }
+
+    func followUpAPICommand(thread: AnswerThread, instruction: String,
+                            mcpServers: [String: MCPServerConfig],
+                            client: GroqClient? = nil,
+                            environment: [String: String] = ProcessInfo.processInfo.environment)
+        -> AsyncThrowingStream<CommandReply.Event, Error> {
+        let config = self.config
+        let apiClient = client ?? GroqClient(config: config)
+        return runAPICommandStream(site: .readOnly, mcpServers: mcpServers,
+                                   client: apiClient, environment: environment) { hub in
+            PromptBuilder.apiCommandFollowUpMessages(
+                config: config,
+                thread: thread,
+                instruction: instruction,
+                mcpInstructions: hub.serverInstructions,
+                mcpFailures: hub.failures
+            )
+        }
+    }
+
+    private func runAPICommandStream(
+        site: SelectionSite?,
+        mcpServers: [String: MCPServerConfig],
+        client: GroqClient,
+        environment: [String: String],
+        buildMessages: @escaping @Sendable (MCPHub) -> [GroqClient.ChatMessage]
+    ) -> AsyncThrowingStream<CommandReply.Event, Error> {
+        let provider = config.commandProvider
+        let primaryModel = config.commandModel
+        let primaryEffort = config.commandReasoningEffort
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                let hub = await MCPHub.connect(servers: mcpServers, environment: environment)
+                defer {
+                    Task.detached { await hub.closeAll() }
+                }
+                do {
+                    try Task.checkCancellation()
+                    let messages = buildMessages(hub)
+                    let tools = hub.tools.map(GroqClient.ToolDefinition.init(boundTool:))
+                    let replyStream = self.apiCommandReply(site: site) { model in
+                        let effort = model == primaryModel ? primaryEffort : nil
+                        return client.streamChatWithTools(
+                            provider: provider,
+                            model: model,
+                            messages: messages,
+                            tools: tools,
+                            reasoningEffort: effort
+                        ) { call in
+                            await hub.callTool(wireName: call.name, argumentsJSON: call.arguments)
+                        }
+                    }
+                    for try await event in replyStream {
+                        continuation.yield(event)
+                    }
+                    await hub.closeAll()
+                    continuation.finish()
+                } catch is CancellationError {
+                    await hub.closeAll()
+                    continuation.finish()
+                } catch {
+                    await hub.closeAll()
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// Pipes `GroqClient.ChatStreamEvent`s through `CommandReply.Parser`, with Groq 429
+    /// fallback before the first event arrives. Transport-agnostic for tests.
+    func apiCommandReply(
+        site: SelectionSite?,
+        chat: @escaping @Sendable (String) -> AsyncThrowingStream<GroqClient.ChatStreamEvent, Error>
+    ) -> AsyncThrowingStream<CommandReply.Event, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    var (first, rest) = try await withFallback(provider: config.commandProvider,
+                                                               model: config.commandModel) { model in
+                        var iterator = chat(model).makeAsyncIterator()
+                        return (try await iterator.next(), iterator)
+                    }
+                    var parser = CommandReply.Parser(site: site)
+                    var emittedAny = false
+                    func send(_ parsed: [CommandReply.Event]) {
+                        for event in parsed {
+                            if case .mode = event { emittedAny = true }
+                            continuation.yield(event)
+                        }
+                    }
+                    while let event = first {
+                        switch event {
+                        case .toolStarted:
+                            parser.resetForNewTurn()
+                        case .textDelta(let delta):
+                            send(parser.feed(delta))
+                        case .turnEnded:
+                            send(parser.commitTurn())
+                        }
+                        first = try await rest.next()
+                    }
+                    send(parser.finish())
+                    guard emittedAny else { throw EmptyRefinement() }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     // MARK: - Claude Code Command Mode
 
     func runClaudeCommand(instruction: String, selection: CommandSelection?,

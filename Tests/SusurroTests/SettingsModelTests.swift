@@ -147,6 +147,27 @@ final class SettingsModelTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(model.claudeAuth, .signedOut)
     }
+
+    func testConnectMLogForAPISavesConfigAndRefreshesAPIMCPServers() {
+        let mlog = MCPServerConfig(type: "stdio", command: "/usr/local/bin/mlog", args: ["mcp"])
+        let service = ClaudeCodeService(
+            checkAuth: { _ in .signedOut },
+            signIn: { _ in throw ClaudeCodeError.notLoggedIn },
+            signOut: { _ in },
+            listMCPServers: { _ in [] },
+            listAPIMCPServers: { $0.mcpServers.keys.sorted() },
+            hasMLogBinary: { true },
+            resolveMLogConfig: { mlog },
+            connectMLog: { _ in }
+        )
+
+        let model = makeModel(vault: vault, claudeService: service)
+        XCTAssertEqual(model.apiMCPServers, [])
+
+        model.connectMLogForAPI()
+        XCTAssertEqual(model.apiMCPServers, ["mlog"])
+        XCTAssertEqual(savedConfigs.last?.mcpServers, ["mlog": mlog])
+    }
 }
 
 private final class LockedFlag: @unchecked Sendable {

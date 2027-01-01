@@ -49,14 +49,34 @@ enum ClaudeAuthState: Equatable {
     case error(String)
 }
 
-/// Injectable Claude Code operations for Settings, so unit tests never spawn real CLI processes.
+/// Injectable Claude Code & MCP operations for Settings, so unit tests never spawn real CLI processes.
 struct ClaudeCodeService: Sendable {
     var checkAuth: @Sendable (Config) async -> ClaudeAuthCheck
     var signIn: @Sendable (Config) async throws -> ClaudeAuthStatus
     var signOut: @Sendable (Config) async throws -> Void
     var listMCPServers: @Sendable (Config) -> [String]
+    var listAPIMCPServers: @Sendable (Config) -> [String]
     var hasMLogBinary: @Sendable () -> Bool
+    var resolveMLogConfig: @Sendable () -> MCPServerConfig?
     var connectMLog: @Sendable (Config) async throws -> Void
+
+    init(checkAuth: @escaping @Sendable (Config) async -> ClaudeAuthCheck,
+         signIn: @escaping @Sendable (Config) async throws -> ClaudeAuthStatus,
+         signOut: @escaping @Sendable (Config) async throws -> Void,
+         listMCPServers: @escaping @Sendable (Config) -> [String],
+         listAPIMCPServers: (@Sendable (Config) -> [String])? = nil,
+         hasMLogBinary: @escaping @Sendable () -> Bool,
+         resolveMLogConfig: (@Sendable () -> MCPServerConfig?)? = nil,
+         connectMLog: @escaping @Sendable (Config) async throws -> Void) {
+        self.checkAuth = checkAuth
+        self.signIn = signIn
+        self.signOut = signOut
+        self.listMCPServers = listMCPServers
+        self.listAPIMCPServers = listAPIMCPServers ?? { $0.mcpServers.keys.sorted() }
+        self.hasMLogBinary = hasMLogBinary
+        self.resolveMLogConfig = resolveMLogConfig ?? { nil }
+        self.connectMLog = connectMLog
+    }
 
     static let live = ClaudeCodeService(
         checkAuth: { config in await ClaudeCodeClient.checkAuthStatus(config: config) },
@@ -65,7 +85,9 @@ struct ClaudeCodeService: Sendable {
         listMCPServers: { config in
             ClaudeCodeCLI.readMCPServerNames(configDir: ClaudeCodeCLI.expandedConfigDir(config.claudeConfigDir))
         },
+        listAPIMCPServers: { config in MCPServerStore.serverNames(for: config) },
         hasMLogBinary: { ClaudeCodeCLI.resolveMLogBinary() != nil },
+        resolveMLogConfig: { MCPServerStore.mlogConfig() },
         connectMLog: { config in try await ClaudeCodeClient.connectMLog(config: config) }
     )
 
@@ -74,7 +96,9 @@ struct ClaudeCodeService: Sendable {
         signIn: { _ in throw ClaudeCodeError.notLoggedIn },
         signOut: { _ in },
         listMCPServers: { _ in [] },
+        listAPIMCPServers: { $0.mcpServers.keys.sorted() },
         hasMLogBinary: { false },
+        resolveMLogConfig: { nil },
         connectMLog: { _ in }
     )
 }
@@ -87,8 +111,11 @@ struct ClaudeCodeService: Sendable {
 final class SettingsModel {
     var section: SettingsSection {
         didSet {
-            if section == .models, usesClaudeCode {
-                refreshClaudeStatus()
+            if section == .models {
+                refreshAPIMCPServers()
+                if usesClaudeCode {
+                    refreshClaudeStatus()
+                }
             }
         }
     }
@@ -99,6 +126,11 @@ final class SettingsModel {
                 || form.claudeBinaryPath != oldValue.claudeBinaryPath
                 || (usesClaudeCode && !(oldValue.cleanupProvider == .claudeCode || oldValue.commandProvider == .claudeCode))
             if form.differsOnlyInText(from: oldValue) { scheduleSave() } else { flush() }
+            if form.mcpServers != oldValue.mcpServers
+                || form.claudeConfigDir != oldValue.claudeConfigDir
+                || form.commandProvider != oldValue.commandProvider {
+                refreshAPIMCPServers()
+            }
             if claudeChanged, usesClaudeCode {
                 refreshClaudeStatus()
             }
@@ -114,6 +146,7 @@ final class SettingsModel {
     private(set) var vaultSaveFailed = false
     private(set) var claudeAuth: ClaudeAuthState = .checking
     private(set) var claudeMCPServers: [String] = []
+    private(set) var apiMCPServers: [String] = []
     private(set) var claudeActionError: String?
     private(set) var isConnectingMLog = false
     let mlogBinaryAvailable: Bool
@@ -148,6 +181,7 @@ final class SettingsModel {
         self.saveConfig = saveConfig
         self.saveVault = saveVault
         self.loadVault = loadVault
+        self.apiMCPServers = claudeService.listAPIMCPServers(config)
         if section == .models, usesClaudeCode {
             refreshClaudeStatus()
         }
@@ -271,6 +305,16 @@ final class SettingsModel {
         }
     }
 
+    func refreshAPIMCPServers() {
+        let effective = form.applied(to: savedConfig)
+        apiMCPServers = claudeService.listAPIMCPServers(effective)
+    }
+
+    func connectMLogForAPI() {
+        guard let mlog = claudeService.resolveMLogConfig() else { return }
+        form.mcpServers["mlog"] = mlog
+    }
+
     func connectMLogToClaude() {
         guard !isConnectingMLog else { return }
         claudeActionError = nil
@@ -283,6 +327,7 @@ final class SettingsModel {
                 try await service.connectMLog(effective)
                 guard let self else { return }
                 self.claudeMCPServers = service.listMCPServers(effective)
+                self.apiMCPServers = service.listAPIMCPServers(effective)
             } catch {
                 self?.claudeActionError = error.localizedDescription
             }

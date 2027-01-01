@@ -248,10 +248,17 @@ struct ModelsSettings: View {
                 }
                 TextField("Límite de selección", value: $model.form.maxCommandSelection, format: .number,
                           prompt: Text("Sin límite"))
+                if model.form.commandProvider != .claudeCode {
+                    MCPServersRow(servers: model.apiMCPServers,
+                                  mlogAvailable: model.mlogBinaryAvailable,
+                                  isConnecting: false) {
+                        model.connectMLogForAPI()
+                    }
+                }
             } header: {
                 Text("Modo comando")
             } footer: {
-                Text("El límite, en caracteres, evita mandar al modelo selecciones enormes.")
+                Text(commandFooter)
             }
 
             if model.usesClaudeCode {
@@ -259,6 +266,13 @@ struct ModelsSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var commandFooter: String {
+        if model.form.commandProvider == .claudeCode {
+            return "El límite, en caracteres, evita mandar al modelo selecciones enormes."
+        }
+        return "El límite, en caracteres, evita mandar al modelo selecciones enormes. Los servidores MCP configurados (p. ej. MLog) también funcionan con Groq y OpenRouter; puedes añadir más en config.json."
     }
 
     private var cleanupFooter: String {
@@ -388,20 +402,10 @@ private struct ClaudeCodeSettingsSection: View {
     }
 
     private var mcpRow: some View {
-        LabeledContent("Servidores MCP") {
-            HStack(spacing: 8) {
-                Text(model.claudeMCPServers.isEmpty ? "Ninguno" : model.claudeMCPServers.joined(separator: ", "))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if model.mlogBinaryAvailable, !model.claudeMCPServers.contains("mlog") {
-                    if model.isConnectingMLog {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button("Conectar MLog") { model.connectMLogToClaude() }
-                    }
-                }
-            }
+        MCPServersRow(servers: model.claudeMCPServers,
+                      mlogAvailable: model.mlogBinaryAvailable,
+                      isConnecting: model.isConnectingMLog) {
+            model.connectMLogToClaude()
         }
     }
 
@@ -433,6 +437,31 @@ private struct ClaudeCodeSettingsSection: View {
             return "~" + raw.dropFirst(home.count)
         }
         return raw
+    }
+}
+
+private struct MCPServersRow: View {
+    let servers: [String]
+    let mlogAvailable: Bool
+    let isConnecting: Bool
+    let connectMLog: () -> Void
+
+    var body: some View {
+        LabeledContent("Servidores MCP") {
+            HStack(spacing: 8) {
+                Text(servers.isEmpty ? "Ninguno" : servers.joined(separator: ", "))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if mlogAvailable, !servers.contains("mlog") {
+                    if isConnecting {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Conectar MLog", action: connectMLog)
+                    }
+                }
+            }
+        }
     }
 }
 

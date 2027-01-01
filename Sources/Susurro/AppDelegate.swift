@@ -381,12 +381,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .command:
             if let selection = directSelection {
                 send(.speechCaptured)
-                if config.commandProvider == .claudeCode {
-                    let field = FocusContext.read(includingText: false).field
-                    runClaudeCommand(recording, selection: selection, field: field)
-                } else {
-                    ask(recording, about: selection)
-                }
+                dispatchCommand(recording, selection: selection,
+                                field: FocusContext.read(includingText: false).field)
             } else {
                 resolveCommandSelectionAndRun(recording)
             }
@@ -416,19 +412,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch result {
             case .selected(let selection):
                 self.send(.speechCaptured)
-                if self.config.commandProvider == .claudeCode {
-                    self.runClaudeCommand(recording, selection: selection, field: field)
-                } else {
-                    self.ask(recording, about: selection)
-                }
+                self.dispatchCommand(recording, selection: selection, field: field)
             case .none:
                 // Nothing selected: the instruction may ask to insert a saved datum/snippet or run an action.
                 self.send(.speechCaptured)
-                if self.config.commandProvider == .claudeCode {
-                    self.runClaudeCommand(recording, selection: nil, field: field)
-                } else {
-                    self.runCommand(recording, field: field)
-                }
+                self.dispatchCommand(recording, selection: nil, field: field)
             case .forbidden:
                 recording.removeFile()
                 self.send(.reject("Campo protegido"))
@@ -481,6 +469,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                format: selection.format, router: SelectionReply.Router())
     }
 
+    private var configuredAPIMCPServers: [String: MCPServerConfig] {
+        guard config.commandProvider != .claudeCode else { return [:] }
+        return MCPServerStore.configuredServers(for: config)
+    }
+
+    private func dispatchCommand(_ recording: Recording, selection: CommandSelection?, field: FieldKind) {
+        if config.commandProvider == .claudeCode {
+            runClaudeCommand(recording, selection: selection, field: field)
+            return
+        }
+        let mcpServers = configuredAPIMCPServers
+        if !mcpServers.isEmpty {
+            runAPICommand(recording, selection: selection, field: field, mcpServers: mcpServers)
+        } else if let selection {
+            ask(recording, about: selection)
+        } else {
+            runCommand(recording, field: field)
+        }
+    }
+
     /// A question over the open card, about the same selection and the answers so far. It
     /// reads no new selection and is always answered in the card (or confirms a completed action).
     private func followUp(_ recording: Recording) {
@@ -492,21 +500,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             followUpClaudeCommand(recording, thread: thread, sessionID: sessionID)
             return
         }
+        if config.commandProvider == .claudeCode {
+            runClaudeCommand(recording, selection: nil, field: .unknown)
+            return
+        }
+        if thread.usesCommandProtocol {
+            followUpAPICommand(recording, thread: thread, mcpServers: configuredAPIMCPServers)
+            return
+        }
         stream(recording, in: thread, site: .readOnly, format: .plainText, router: SelectionReply.Router(inOpenCard: true))
+    }
+
+    private func runAPICommand(_ recording: Recording, selection: CommandSelection?, field: FieldKind,
+                               mcpServers: [String: MCPServerConfig]) {
+        let pipeline = DictationPipeline(config: config)
+        let dataLocale = config.dataLocale
+        streamCommand(recording, pipeline: pipeline, selection: selection, field: field,
+                      thread: AnswerThread(selection: selection?.text, usesCommandProtocol: true),
+                      inOpenCard: false) { instruction in
+            let catalog = Self.commandCatalog(forSelection: selection, locale: dataLocale)
+            return (catalog, pipeline.runAPICommand(instruction: instruction, selection: selection,
+                                                    catalog: catalog, mcpServers: mcpServers))
+        }
+    }
+
+    private func followUpAPICommand(_ recording: Recording, thread: AnswerThread,
+                                    mcpServers: [String: MCPServerConfig]) {
+        let pipeline = DictationPipeline(config: config)
+        let emptyCatalog = DataCatalog(vault: Vault(), locale: config.dataLocale)
+        streamCommand(recording, pipeline: pipeline, selection: nil, field: .unknown,
+                      thread: thread, inOpenCard: true) { instruction in
+            (emptyCatalog, pipeline.followUpAPICommand(thread: thread, instruction: instruction,
+                                                       mcpServers: mcpServers))
+        }
     }
 
     private func runClaudeCommand(_ recording: Recording, selection: CommandSelection?, field: FieldKind) {
         let pipeline = DictationPipeline(config: config)
         let dataLocale = config.dataLocale
-        streamClaude(recording, pipeline: pipeline, selection: selection, field: field,
-                     thread: AnswerThread(selection: selection?.text), inOpenCard: false) { instruction in
-            let catalog: DataCatalog
-            if selection == nil {
-                let vault = (try? KeychainVault().load()) ?? Vault()
-                catalog = DataCatalog(vault: vault, locale: dataLocale)
-            } else {
-                catalog = DataCatalog(vault: Vault(), locale: dataLocale)
-            }
+        streamCommand(recording, pipeline: pipeline, selection: selection, field: field,
+                      thread: AnswerThread(selection: selection?.text), inOpenCard: false) { instruction in
+            let catalog = Self.commandCatalog(forSelection: selection, locale: dataLocale)
             return (catalog, pipeline.runClaudeCommand(instruction: instruction, selection: selection, catalog: catalog))
         }
     }
@@ -514,13 +548,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func followUpClaudeCommand(_ recording: Recording, thread: AnswerThread, sessionID: String) {
         let pipeline = DictationPipeline(config: config)
         let emptyCatalog = DataCatalog(vault: Vault(), locale: config.dataLocale)
-        streamClaude(recording, pipeline: pipeline, selection: nil, field: .unknown,
-                     thread: thread, inOpenCard: true) { instruction in
+        streamCommand(recording, pipeline: pipeline, selection: nil, field: .unknown,
+                      thread: thread, inOpenCard: true) { instruction in
             (emptyCatalog, pipeline.followUpClaudeCommand(sessionID: sessionID, instruction: instruction))
         }
     }
 
-    private func streamClaude(
+    nonisolated private static func commandCatalog(forSelection selection: CommandSelection?, locale: Locale) -> DataCatalog {
+        if selection == nil {
+            let vault = (try? KeychainVault().load()) ?? Vault()
+            return DataCatalog(vault: vault, locale: locale)
+        }
+        return DataCatalog(vault: Vault(), locale: locale)
+    }
+
+    private func streamCommand(
         _ recording: Recording,
         pipeline: DictationPipeline,
         selection: CommandSelection?,
@@ -537,7 +579,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 instruction = try await pipeline.transcribeInstruction(recording)
             } catch {
-                self?.failClaude(Self.describe(error), inOpenCard: inOpenCard, of: ticket, error: error)
+                self?.failCommand(Self.describe(error), inOpenCard: inOpenCard, of: ticket, error: error)
                 return
             }
             guard !instruction.isEmpty else {
@@ -546,22 +588,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             let (catalog, stream) = events(instruction)
             var router = CommandReply.Router(catalog: catalog, inOpenCard: inOpenCard)
-            var context = ClaudeReplyContext(pipeline: pipeline, thread: thread, instruction: instruction,
-                                             selection: selection, catalog: catalog, field: field)
+            var context = CommandReplyContext(pipeline: pipeline, thread: thread, instruction: instruction,
+                                              selection: selection, catalog: catalog, field: field)
             do {
                 for try await event in stream {
                     let steps = router.handle(event)
-                    await self?.followClaude(steps, of: ticket, context: &context)
+                    await self?.followCommand(steps, of: ticket, context: &context)
                 }
-                await self?.followClaude(router.finish(), of: ticket, context: &context)
+                await self?.followCommand(router.finish(), of: ticket, context: &context)
             } catch {
-                await self?.followClaude(router.fail(Self.describe(error)), of: ticket,
-                                         context: &context, error: error)
+                await self?.followCommand(router.fail(Self.describe(error)), of: ticket,
+                                          context: &context, error: error)
             }
         }
     }
 
-    private struct ClaudeReplyContext {
+    private struct CommandReplyContext {
         let pipeline: DictationPipeline
         var thread: AnswerThread
         let instruction: String
@@ -570,8 +612,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let field: FieldKind
     }
 
-    private func followClaude(_ steps: [CommandReply.Router.Step], of ticket: Int,
-                              context: inout ClaudeReplyContext, error: Error? = nil) async {
+    private func followCommand(_ steps: [CommandReply.Router.Step], of ticket: Int,
+                               context: inout CommandReplyContext, error: Error? = nil) async {
         guard ticket == answerTicket, !(error is CancellationError) else { return }
         for step in steps {
             switch step {
@@ -579,7 +621,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 context.thread.claudeSessionID = sid
                 answerThread?.claudeSessionID = sid
             case .openCard:
-                continueClaudeThread(context.thread)
+                continueCommandThread(context.thread)
                 openAnswerCard(asking: context.instruction)
             case .appendToCard(let text):
                 pill.appendAnswer(text)
@@ -587,7 +629,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .finishCard:
                 pill.finishAnswer()
             case .failCard(let reason):
-                failClaude(reason, inOpenCard: true, of: ticket, error: error)
+                failCommand(reason, inOpenCard: true, of: ticket, error: error)
             case .pasteReplacement(let text):
                 let format = context.selection?.format ?? .plainText
                 finish(with: await context.pipeline.deliverReplacement(text, as: format))
@@ -595,36 +637,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 finish(with: await context.pipeline.deliverSavedItem(id: id, catalog: context.catalog,
                                                                      field: context.field))
             case .pronounce(let pronunciation):
-                continueClaudeThread(context.thread)
+                continueCommandThread(context.thread)
                 openPronunciationCard(pronunciation, asking: context.instruction)
             case .confirm(let summary):
                 send(.confirmed(summary))
             case .refuse(let reason):
-                failClaude(reason, inOpenCard: false, of: ticket, error: error)
+                failCommand(reason, inOpenCard: false, of: ticket, error: error)
             case .noSavedData:
                 finish(with: .noSavedData)
             }
         }
     }
 
-    private func continueClaudeThread(_ thread: AnswerThread) {
+    private func continueCommandThread(_ thread: AnswerThread) {
         if answerThread == nil {
             answerThread = thread
         } else {
             answerThread?.claudeSessionID = thread.claudeSessionID ?? answerThread?.claudeSessionID
+            if thread.usesCommandProtocol { answerThread?.usesCommandProtocol = true }
         }
     }
 
-    private func failClaude(_ reason: String, inOpenCard: Bool, of ticket: Int, error: Error?) {
+    private func failCommand(_ reason: String, inOpenCard: Bool, of ticket: Int, error: Error?) {
         guard ticket == answerTicket, !(error is CancellationError) else { return }
         if inOpenCard {
-            NSLog("[Susurro] Claude command failed: \(error?.localizedDescription ?? reason)")
+            NSLog("[Susurro] Command failed: \(error?.localizedDescription ?? reason)")
             pill.failAnswer(reason)
             showLastError(reason)
             send(.failed(reason))
         } else {
             if let error {
-                NSLog("[Susurro] Claude command failed: \(error.localizedDescription)")
+                NSLog("[Susurro] Command failed: \(error.localizedDescription)")
                 showLastError(reason)
             }
             send(.failed(reason))
@@ -766,7 +809,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return body.contains("per day") || body.contains("TPD")
                 ? "Cuota diaria de \(provider.displayName) agotada, se recupera sola en unas horas"
                 : "\(provider.displayName) saturado, prueba de nuevo en unos segundos"
-        case let GroqClient.ClientError.http(provider, code, _):
+        case let GroqClient.ClientError.http(provider, code, body):
+            if (code == 400 || code == 404), body.lowercased().contains("tool") {
+                return "Este modelo no soporta herramientas (MCP)"
+            }
             return "\(provider.displayName) devolvió HTTP \(code)"
         case is URLError:
             return "Sin conexión con el servidor"
